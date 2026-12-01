@@ -3,13 +3,14 @@ mod commands;
 mod db;
 mod engines;
 mod error;
-// The engine APIs are defined ahead of their first callers. Remove each
-// `allow` when the engine is wired in: llm (M1), stt (M2), tts (M3).
+// Chat APIs get their first caller in M1.5 (text turn); remove then.
 #[allow(dead_code)]
 mod llm;
 mod models;
 mod settings;
 mod state;
+// The STT/TTS APIs are defined ahead of their first callers. Remove each
+// `allow` when the engine is wired in: stt (M2), tts (M3).
 #[allow(dead_code)]
 mod stt;
 #[allow(dead_code)]
@@ -40,10 +41,10 @@ async fn init_state(app: &tauri::AppHandle) -> AppResult<AppState> {
     let db = db::connect(&db_path).await?;
     db::profiles::ensure_default(&db).await?;
     let settings = settings::load(&db).await?;
-    let engines = Engines::build(&settings.engines).or_else(|e| {
+    let engines = Engines::build(&settings).or_else(|e| {
         // A stored engine id we no longer know shouldn't stop the app.
         tracing::warn!(error = %e, "falling back to default engines");
-        Engines::build(&Default::default())
+        Engines::build(&settings::Settings::default())
     })?;
     tracing::info!(engines = ?engines.ids(), "engines ready");
 
@@ -66,6 +67,7 @@ pub fn run() {
             commands::app::get_app_info,
             commands::settings::get_settings,
             commands::settings::update_settings,
+            commands::llm::list_llm_models,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

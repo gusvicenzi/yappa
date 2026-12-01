@@ -23,9 +23,9 @@ pub struct Settings {
 
 impl Default for EngineIds {
     fn default() -> Self {
-        // Stubs until the real engines land (M1: ollama, M2: whisper, M3: ollama TTS).
+        // STT/TTS stay stubs until whisper (M2) and Ollama TTS (M3) land.
         Self {
-            llm: "stub".into(),
+            llm: "ollama".into(),
             stt: "stub".into(),
             tts: "stub".into(),
         }

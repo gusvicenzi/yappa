@@ -5,6 +5,7 @@
 //! `async fn` in a trait can't be used through `dyn` yet, so `#[async_trait]`
 //! rewrites each async method to return a boxed future, which makes it work.
 
+pub mod ollama;
 pub mod stub;
 
 use async_trait::async_trait;
@@ -46,6 +47,8 @@ pub struct ModelInfo {
     pub name: String,
     pub size_bytes: Option<u64>,
     pub family: Option<String>,
+    /// e.g. "9B"
+    pub parameter_size: Option<String>,
 }
 
 /// A stream of deltas, like `AsyncIterable<Result<ChatDelta>>` in TS.

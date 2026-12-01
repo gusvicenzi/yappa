@@ -21,6 +21,7 @@ impl LlmProvider for StubLlm {
             name: "stub".into(),
             size_bytes: None,
             family: None,
+            parameter_size: None,
         }])
     }
 

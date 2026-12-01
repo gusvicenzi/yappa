@@ -5,4 +5,5 @@
 //! `{ kind, message }` object.
 
 pub mod app;
+pub mod llm;
 pub mod settings;
