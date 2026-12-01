@@ -56,14 +56,19 @@ export function VoiceSettings({ settings, onSave }: Props) {
     setPreviewingState(on);
   }
 
-  function togglePreview() {
+  function stopPreview() {
     heardRef.current = false;
+    setPreviewing(false);
+    void api.stopPlayback();
+  }
+
+  function togglePreview() {
     setPreviewError(null);
     if (previewing) {
-      setPreviewing(false);
-      void api.stopPlayback();
+      stopPreview();
       return;
     }
+    heardRef.current = false;
     setPreviewing(true);
     api.previewVoice(tts.voice).catch((e: unknown) => {
       setPreviewing(false);
@@ -101,7 +106,10 @@ export function VoiceSettings({ settings, onSave }: Props) {
               <select
                 id="voice"
                 value={tts.voice ?? ""}
-                onChange={(e) => void onSave({ ...tts, voice: e.target.value || null })}
+                onChange={(e) => {
+                  if (previewing) stopPreview();
+                  void onSave({ ...tts, voice: e.target.value || null });
+                }}
                 className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm"
               >
                 <option value="">Default</option>
