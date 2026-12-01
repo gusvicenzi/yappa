@@ -23,10 +23,10 @@ pub struct Settings {
 
 impl Default for EngineIds {
     fn default() -> Self {
-        // STT/TTS stay stubs until whisper (M2) and Ollama TTS (M3) land.
+        // TTS stays a stub until Ollama TTS lands (M3).
         Self {
             llm: "ollama".into(),
-            stt: "stub".into(),
+            stt: "whisper".into(),
             tts: "stub".into(),
         }
     }
@@ -103,7 +103,30 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             tracing::warn!(%key, error = %e, "ignoring unreadable settings row");
         }
     }
+    upgrade_placeholder_engines(&mut s.engines);
+    if crate::models::registry::find(&s.stt.whisper_model).is_none() {
+        // e.g. "base.en" from before model ids came from the catalog.
+        tracing::info!(stored = %s.stt.whisper_model, "unknown whisper model, using default");
+        s.stt.whisper_model = SttSettings::default().whisper_model;
+    }
     Ok(s)
+}
+
+/// Early builds saved "stub" placeholders as engine ids (they were the
+/// defaults before the real engines existed). There is no UI to pick a stub,
+/// so a stored "stub" always means "the default at that time": upgrade it.
+fn upgrade_placeholder_engines(ids: &mut EngineIds) {
+    let defaults = EngineIds::default();
+    for (id, default) in [
+        (&mut ids.llm, defaults.llm),
+        (&mut ids.stt, defaults.stt),
+        (&mut ids.tts, defaults.tts),
+    ] {
+        if id == "stub" && default != "stub" {
+            tracing::info!(to = %default, "upgrading placeholder engine id");
+            *id = default;
+        }
+    }
 }
 
 /// Save all sections in one transaction (all-or-nothing).
@@ -151,6 +174,33 @@ mod tests {
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);
+    }
+
+    #[tokio::test]
+    async fn stored_stub_engines_upgrade_to_real_defaults() {
+        let pool = db::connect_in_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO settings VALUES ('engines', '{\"llm\":\"ollama\",\"stt\":\"stub\",\"tts\":\"stub\"}', '')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let s = load(&pool).await.unwrap();
+        assert_eq!(s.engines.stt, "whisper");
+        assert_eq!(s.engines.tts, EngineIds::default().tts);
+    }
+
+    #[tokio::test]
+    async fn unknown_whisper_model_falls_back_to_default() {
+        let pool = db::connect_in_memory().await.unwrap();
+        sqlx::query("INSERT INTO settings VALUES ('stt', '{\"whisperModel\":\"base.en\"}', '')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            load(&pool).await.unwrap().stt.whisper_model,
+            "whisper-base.en"
+        );
     }
 
     #[tokio::test]

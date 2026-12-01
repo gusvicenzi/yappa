@@ -1,6 +1,7 @@
 //! Speech-to-text engines behind the `SttEngine` trait.
 
 pub mod stub;
+pub mod whisper;
 
 use async_trait::async_trait;
 use serde::Serialize;

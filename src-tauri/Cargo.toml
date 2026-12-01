@@ -39,6 +39,7 @@ cpal = "0.18.2"
 rubato = "5.1.0"
 audioadapter-buffers = "5.2"
 sha2 = "0.11"
+whisper-rs = { version = "0.16.0", features = ["metal", "tracing_backend"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -48,3 +49,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+hound = "3.5.1"

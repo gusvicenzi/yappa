@@ -27,8 +27,10 @@ fn init_logging() {
     use tracing_subscriber::EnvFilter;
     // Override with e.g. `RUST_LOG=yappa_lib=trace yarn tauri dev`.
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,yappa_lib=debug"));
+        .unwrap_or_else(|_| EnvFilter::new("info,yappa_lib=debug,whisper_rs=warn"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
+    // Route whisper.cpp/ggml's own console output into `tracing` (above).
+    whisper_rs::install_logging_hooks();
 }
 
 /// Open the DB, load settings, seed the default profile and build engines.
@@ -41,10 +43,10 @@ async fn init_state(app: &tauri::AppHandle) -> AppResult<AppState> {
     let db = db::connect(&db_path).await?;
     db::profiles::ensure_default(&db).await?;
     let settings = settings::load(&db).await?;
-    let engines = Engines::build(&settings).or_else(|e| {
+    let engines = Engines::build(&settings, &data_dir).or_else(|e| {
         // A stored engine id we no longer know shouldn't stop the app.
         tracing::warn!(error = %e, "falling back to default engines");
-        Engines::build(&settings::Settings::default())
+        Engines::build(&settings::Settings::default(), &data_dir)
     })?;
     tracing::info!(engines = ?engines.ids(), "engines ready");
 

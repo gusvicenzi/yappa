@@ -17,7 +17,7 @@ pub async fn update_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> AppResult<Settings> {
-    let engines = Engines::build(&settings)?;
+    let engines = Engines::build(&settings, &state.data_dir)?;
     settings::save(&state.db, &settings).await?;
     state.set_engines(engines);
     Ok(settings)
