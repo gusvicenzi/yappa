@@ -116,9 +116,15 @@ UI: release  ──invoke(stop_recording, channel)──►
 UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels the TTS worker (CancellationToken)
 ```
 
-**Analysis output (M4, `tutor/analysis.rs`).** `chat_json` sends a JSON Schema as Ollama's `format` (streamed, then joined and parsed). The schema has `corrections[]` (`kind` grammar|vocabulary|naturalness, `original`, `suggestion`, `explanation`, `severity` 1–3, `pattern_key`, `pattern_description`), `topics[]` (`name`, `category` enum), and `vocabulary[]` (`lemma`, `misused`). The LLM never emits `pronunciation`, because it only sees text. Validation has two tiers:
+**Analysis output (M4, `tutor/analysis.rs`).** `chat_json` sends a JSON Schema as Ollama's `format` (streamed, then joined and parsed). The schema has `corrections[]` (`kind` grammar|vocabulary|naturalness, `original`, `suggestion`, `explanation`, `severity` 1–3, `pattern_key`, `pattern_description`), `topics[]` (`name`, `category` enum), and `vocabulary[]` (`word` as said, `lemma`, `misused`). The LLM never emits `pronunciation`, because it only sees text. Validation has two tiers:
 - Hard errors (shape or enum mismatch, empty fields, severity out of range, an unusable key) trigger **one retry**, with the error fed back to the model.
-- Soft fixes are applied silently: trimming, length and count caps, snake_case keys, lowercase lemmas, and de-duplication. Corrections that change nothing, or quote words the learner never said, are dropped.
+- Soft fixes are applied silently: trimming, length and count caps, snake_case keys, lowercase lemmas, and de-duplication. Corrections that change nothing or quote words the learner never said are dropped, and so are vocabulary items whose `word` isn't in the message.
+
+**Analysis prompt (`prompts/analysis_v1.md`).**
+- The prompt gets a list of known pattern keys: the learner's own `error_patterns` first, then the `LanguagePack::common_patterns` starter keys. This is how the model reuses keys, so that the same mistake groups together across sessions.
+- It also gets a worked example from `LanguagePack::analysis_example`, CEFR-specific guidance on explanations and focus, and the tutor's previous message as context only.
+- Temperature is 0.
+- The prompt tells the model that the text comes from speech recognition, so punctuation, capitals and spelling are never flagged.
 
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 

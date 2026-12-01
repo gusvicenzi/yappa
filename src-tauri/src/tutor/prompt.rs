@@ -1,5 +1,5 @@
-//! Builds the tutor's system prompt from the template in
-//! `src-tauri/prompts/tutor_system_v1.md`.
+//! Builds system prompts from the templates in `src-tauri/prompts/`:
+//! the tutor (`tutor_system_v1.md`) and correction analysis (`analysis_v1.md`).
 //!
 //! Rust note: `include_str!` embeds the file's text into the binary at
 //! compile time (like importing a `.md?raw` file in Vite), so the shipped app
@@ -7,27 +7,41 @@
 
 use crate::db::profiles::Profile;
 use crate::error::{AppError, AppResult};
-use crate::tutor::language;
+use crate::tutor::analysis::KnownPattern;
+use crate::tutor::language::{self, LanguagePack};
 
 const TUTOR_SYSTEM_V1: &str = include_str!("../../prompts/tutor_system_v1.md");
+const ANALYSIS_V1: &str = include_str!("../../prompts/analysis_v1.md");
 
 /// Version tag for the prompt, for logs and future A/B comparisons.
 pub const TUTOR_PROMPT_VERSION: &str = "tutor_system_v1";
+#[allow(dead_code)] // logged by the analysis task (M4.4)
+pub const ANALYSIS_PROMPT_VERSION: &str = "analysis_v1";
 
-pub fn tutor_system_prompt(profile: &Profile) -> AppResult<String> {
-    let target = language::pack(&profile.target_lang).ok_or_else(|| {
+/// Most of the learner's own pattern keys listed in the analysis prompt.
+/// Keeps the prompt short; callers pass the most frequent ones first.
+const MAX_LEARNER_PATTERNS: usize = 40;
+
+fn target_pack(profile: &Profile) -> AppResult<LanguagePack> {
+    language::pack(&profile.target_lang).ok_or_else(|| {
         AppError::Invalid(format!(
             "target language '{}' isn't supported yet",
             profile.target_lang
         ))
-    })?;
+    })
+}
 
-    let native_language_line = match language::display_name(&profile.native_lang) {
-        Some(name) if name != target.name => {
-            format!("Their native language is {name}.")
-        }
+/// "Their native language is X." or "" when unknown or the same language.
+fn native_language_line(profile: &Profile, target: &LanguagePack) -> String {
+    match language::display_name(&profile.native_lang) {
+        Some(name) if name != target.name => format!("Their native language is {name}."),
         _ => String::new(),
-    };
+    }
+}
+
+pub fn tutor_system_prompt(profile: &Profile) -> AppResult<String> {
+    let target = target_pack(profile)?;
+    let native_language_line = native_language_line(profile, &target);
 
     let prompt = TUTOR_SYSTEM_V1
         .replace("{{target_language}}", target.name)
@@ -37,6 +51,81 @@ pub fn tutor_system_prompt(profile: &Profile) -> AppResult<String> {
 
     // Collapse the gap left when an optional line is empty.
     Ok(prompt.replace(". \n", ".\n").trim().to_string())
+}
+
+/// System prompt for correction analysis. `learner_patterns` are the
+/// learner's existing `error_patterns`, most relevant first; they are listed
+/// before the language's starter keys so the model reuses them.
+pub fn analysis_system_prompt(
+    profile: &Profile,
+    learner_patterns: &[KnownPattern],
+) -> AppResult<String> {
+    let target = target_pack(profile)?;
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for p in learner_patterns.iter().take(MAX_LEARNER_PATTERNS) {
+        if !seen.contains(&p.key.as_str()) {
+            seen.push(&p.key);
+            lines.push(format!("- {}: {}", p.key, p.description));
+        }
+    }
+    for (key, description) in target.common_patterns {
+        if !seen.contains(key) {
+            seen.push(key);
+            lines.push(format!("- {key}: {description}"));
+        }
+    }
+
+    let prompt = ANALYSIS_V1
+        .replace("{{target_language}}", target.name)
+        .replace(
+            "{{native_language_line}}",
+            &native_language_line(profile, &target),
+        )
+        .replace("{{cefr_level}}", &profile.cefr_level)
+        .replace(
+            "{{explanation_guidance}}",
+            explanation_guidance(&profile.cefr_level),
+        )
+        .replace("{{level_focus}}", level_focus(&profile.cefr_level))
+        .replace("{{known_patterns}}", &lines.join("\n"))
+        .replace("{{example}}", target.analysis_example);
+
+    Ok(prompt.replace(". \n", ".\n").trim().to_string())
+}
+
+/// How to word a correction's explanation for the learner's level.
+fn explanation_guidance(cefr: &str) -> &'static str {
+    match cefr {
+        "A1" | "A2" => {
+            "One short sentence with very simple words. Avoid grammar terms; show the rule with the words themselves."
+        }
+        "B1" | "B2" => {
+            "One or two short sentences. Common grammar terms (past simple, article, plural) are fine."
+        }
+        "C1" | "C2" => {
+            "One or two concise sentences. You may mention nuance, register or what a native speaker would expect."
+        }
+        _ => "One or two short, simple sentences.",
+    }
+}
+
+/// What to prioritize (and skip) at each level, so beginners aren't buried
+/// in style notes.
+fn level_focus(cefr: &str) -> &'static str {
+    match cefr {
+        "A1" | "A2" => {
+            "- At this level, focus on errors that matter: verb forms, basic word order and wrong words. Skip \"naturalness\" unless the phrase would confuse a listener."
+        }
+        "B1" | "B2" => {
+            "- At this level, flag grammar and vocabulary errors, and naturalness only when a phrase clearly sounds wrong to a native speaker."
+        }
+        "C1" | "C2" => {
+            "- At this level, also flag subtle issues: collocations, register and phrases a native speaker would not use."
+        }
+        _ => "",
+    }
 }
 
 /// How to adapt vocabulary and grammar to the learner's CEFR level.
@@ -111,6 +200,44 @@ mod tests {
     #[test]
     fn print_prompt() {
         println!("{}", tutor_system_prompt(&profile("pt", "B1")).unwrap());
+    }
+
+    #[test]
+    fn analysis_prompt_fills_placeholders_and_lists_keys() {
+        let learner = [
+            KnownPattern {
+                key: "she_dont".into(),
+                description: "don't with she/he".into(),
+            },
+            // Duplicate of a starter key: listed once, learner's wording wins.
+            KnownPattern {
+                key: "articles".into(),
+                description: "a/the".into(),
+            },
+        ];
+        let p = analysis_system_prompt(&profile("pt", "A2"), &learner).unwrap();
+        assert!(!p.contains("{{"), "unfilled placeholder in:\n{p}");
+        assert!(p.contains("expert English teacher"));
+        assert!(p.contains("Their native language is Portuguese."));
+        assert!(p.contains("Avoid grammar terms"));
+        assert!(p.contains("Skip \"naturalness\""));
+        let first = p.find("- she_dont:").unwrap();
+        assert!(
+            first < p.find("- third_person_s:").unwrap(),
+            "learner keys first"
+        );
+        assert_eq!(p.matches("- articles:").count(), 1);
+        assert!(p.contains("- articles: a/the"));
+        assert!(p.contains("we swimmed"), "has the worked example");
+    }
+
+    /// `cargo test print_analysis_prompt -- --nocapture` to eyeball it.
+    #[test]
+    fn print_analysis_prompt() {
+        println!(
+            "{}",
+            analysis_system_prompt(&profile("pt", "B1"), &[]).unwrap()
+        );
     }
 
     #[test]

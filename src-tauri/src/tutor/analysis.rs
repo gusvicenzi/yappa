@@ -11,8 +11,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::db::profiles::Profile;
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
+use crate::tutor::prompt;
 
 pub const MAX_CORRECTIONS: usize = 8;
 pub const MAX_TOPICS: usize = 3;
@@ -121,6 +123,9 @@ pub struct Topic {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct VocabItem {
+    /// The word as the learner said it ("went"); must appear in the message.
+    #[serde(default)]
+    pub word: String,
     /// Dictionary form, lowercase ("go", not "went").
     pub lemma: String,
     /// True when the learner used this word wrongly in the message.
@@ -185,10 +190,11 @@ pub fn schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
+                        "word": { "type": "string" },
                         "lemma": { "type": "string" },
                         "misused": { "type": "boolean" }
                     },
-                    "required": ["lemma", "misused"]
+                    "required": ["word", "lemma", "misused"]
                 }
             }
         },
@@ -200,7 +206,8 @@ pub fn schema() -> Value {
 ///
 /// Hard errors (the caller retries): shape/enum mismatch, empty fields,
 /// severity out of range, unusable pattern key. Soft fixes (silently
-/// applied): trimming, length caps, lowercase lemmas, de-duplication, and
+/// applied): trimming, length caps, lowercase lemmas, de-duplication,
+/// dropping vocabulary whose `word` the learner never said, and
 /// dropping corrections that change nothing or quote words the learner never
 /// said (a hallucinated quote can't be shown against the message).
 pub fn parse(value: Value, user_text: &str) -> Result<Analysis, String> {
@@ -277,12 +284,18 @@ fn validate(raw: Analysis, user_text: &str) -> Result<Analysis, String> {
     let mut vocabulary: Vec<VocabItem> = Vec::new();
     for v in raw.vocabulary {
         let lemma = truncate(&v.lemma.trim().to_lowercase(), MAX_NAME_CHARS);
-        if lemma.is_empty() {
+        let word = normalize_text(&v.word);
+        // Pad with spaces so "go" matches the word "go", not "going".
+        if lemma.is_empty()
+            || word.is_empty()
+            || !format!(" {said} ").contains(&format!(" {word} "))
+        {
             continue;
         }
         match vocabulary.iter_mut().find(|k| k.lemma == lemma) {
             Some(existing) => existing.misused |= v.misused,
             None => vocabulary.push(VocabItem {
+                word: v.word.trim().to_string(),
                 lemma,
                 misused: v.misused,
             }),
@@ -294,6 +307,49 @@ fn validate(raw: Analysis, user_text: &str) -> Result<Analysis, String> {
         corrections,
         topics,
         vocabulary,
+    })
+}
+
+/// A pattern the learner already has (`error_patterns.key/description`),
+/// passed to the prompt so the model reuses its key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnownPattern {
+    pub key: String,
+    pub description: String,
+}
+
+/// Build the analysis request for one learner message. `tutor_context` is
+/// the tutor's previous message: it helps judge whether the answer fits
+/// (e.g. tense of the question) but is never analyzed itself.
+pub fn analysis_request(
+    profile: &Profile,
+    model: &str,
+    learner_patterns: &[KnownPattern],
+    tutor_context: Option<&str>,
+    learner_text: &str,
+) -> AppResult<ChatRequest> {
+    let system = prompt::analysis_system_prompt(profile, learner_patterns)?;
+    let mut user = String::new();
+    if let Some(tutor) = tutor_context.map(str::trim).filter(|t| !t.is_empty()) {
+        user.push_str(&format!(
+            "The tutor had just said (context only, do not analyze): \"{tutor}\"\n"
+        ));
+    }
+    user.push_str(&format!("Learner: \"{}\"", learner_text.trim()));
+    Ok(ChatRequest {
+        model: model.to_string(),
+        messages: vec![
+            ChatMessage {
+                role: ChatRole::System,
+                content: system,
+            },
+            ChatMessage {
+                role: ChatRole::User,
+                content: user,
+            },
+        ],
+        // Deterministic: the same message should get the same verdict.
+        temperature: Some(0.0),
     })
 }
 
@@ -419,7 +475,7 @@ mod tests {
         json!({
             "corrections": corrections,
             "topics": [{ "name": "Movies", "category": "hobbies" }],
-            "vocabulary": [{ "lemma": "Movie", "misused": false }]
+            "vocabulary": [{ "word": "movie", "lemma": "Movie", "misused": false }]
         })
     }
 
@@ -512,11 +568,13 @@ mod tests {
         let long = "x".repeat(1000);
         let mut c = correction("she don't", "she didn't", "k");
         c["explanation"] = json!(long);
+        let text: Vec<String> = (0..30).map(|i| format!("word{i}")).collect();
+        let text = format!("{SAID} {}", text.join(" "));
         let many: Vec<Value> = (0..30)
-            .map(|i| json!({ "lemma": format!("word{i}"), "misused": false }))
+            .map(|i| json!({ "word": format!("word{i}"), "lemma": format!("word{i}"), "misused": false }))
             .collect();
         let v = json!({ "corrections": [c], "vocabulary": many });
-        let a = parse(v, SAID).unwrap();
+        let a = parse(v, &text).unwrap();
         assert_eq!(
             a.corrections[0].explanation.chars().count(),
             MAX_EXPLANATION_CHARS
@@ -527,17 +585,69 @@ mod tests {
     #[test]
     fn merges_duplicate_lemmas() {
         let v = json!({ "vocabulary": [
-            { "lemma": "agree", "misused": false },
-            { "lemma": "Agree ", "misused": true }
+            { "word": "agree", "lemma": "agree", "misused": false },
+            { "word": "Agree", "lemma": "Agree ", "misused": true }
         ]});
         let a = parse(v, SAID).unwrap();
         assert_eq!(
             a.vocabulary,
             [VocabItem {
+                word: "agree".into(),
                 lemma: "agree".into(),
                 misused: true
             }]
         );
+    }
+
+    #[test]
+    fn drops_vocabulary_the_learner_never_said() {
+        let v = json!({ "vocabulary": [
+            { "word": "dislike", "lemma": "dislike", "misused": true },
+            { "word": "mov", "lemma": "movie", "misused": false },
+            { "lemma": "agree", "misused": false },
+            { "word": "Movie", "lemma": "movie", "misused": false }
+        ]});
+        let a = parse(v, SAID).unwrap();
+        let lemmas: Vec<&str> = a.vocabulary.iter().map(|v| v.lemma.as_str()).collect();
+        assert_eq!(
+            lemmas,
+            ["movie"],
+            "made-up, partial and word-less items dropped"
+        );
+    }
+
+    fn profile(cefr: &str) -> Profile {
+        Profile {
+            id: "p".into(),
+            display_name: "Learner".into(),
+            native_lang: "pt".into(),
+            target_lang: "en".into(),
+            cefr_level: cefr.into(),
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn builds_the_request() {
+        let req = analysis_request(
+            &profile("B1"),
+            "m",
+            &[],
+            Some(" What did you do? "),
+            " I goed home. ",
+        )
+        .unwrap();
+        assert_eq!(req.model, "m");
+        assert_eq!(req.temperature, Some(0.0));
+        assert_eq!(req.messages[0].role, ChatRole::System);
+        assert!(req.messages[0].content.contains("expert English teacher"));
+        assert_eq!(
+            req.messages[1].content,
+            "The tutor had just said (context only, do not analyze): \"What did you do?\"\nLearner: \"I goed home.\""
+        );
+
+        let req = analysis_request(&profile("B1"), "m", &[], Some("  "), "Hi").unwrap();
+        assert_eq!(req.messages[1].content, "Learner: \"Hi\"");
     }
 
     #[test]
@@ -633,9 +743,9 @@ mod tests {
         assert_eq!(llm.requests.lock().unwrap().len(), 1);
     }
 
-    /// Runs the real schema through a local Ollama model:
+    /// Runs the real prompt and schema through a local Ollama model:
     /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_analysis -- --ignored --nocapture`.
-    /// The prompt here is a placeholder; the real one arrives in M4.2.
+    /// Prints the result for each sample; asserts only the clear-cut cases.
     #[tokio::test]
     #[ignore]
     async fn live_analysis() {
@@ -645,24 +755,40 @@ mod tests {
             Ok(m) => m,
             Err(_) => p.list_models().await.unwrap().remove(0).name,
         };
-        let req = ChatRequest {
-            model,
-            messages: vec![
-                ChatMessage {
-                    role: ChatRole::System,
-                    content: "You analyze an English learner's message. Return JSON with \
-                              corrections (quote the learner's exact words in `original`), \
-                              topics, and vocabulary. Only flag real mistakes."
-                        .into(),
-                },
-                ChatMessage {
-                    role: ChatRole::User,
-                    content: SAID.into(),
-                },
-            ],
-            temperature: Some(0.0),
-        };
-        let a = analyze(&p, req, SAID).await.unwrap();
-        println!("{a:#?}");
+        let known = [KnownPattern {
+            key: "be_with_verb".into(),
+            description: "Extra or missing 'be' (I agree, she is tired)".into(),
+        }];
+        let samples = [
+            // (tutor context, learner text, expect corrections?)
+            ("Did you watch anything good lately?", SAID, true),
+            (
+                "What do you do on weekends?",
+                "She don't like coffee, but I am agree that tea is nice.",
+                true,
+            ),
+            (
+                "What did you do last weekend?",
+                "I went hiking with my brother and we had a great time.",
+                false,
+            ),
+            (
+                "Where are you from?",
+                "I'm from Brazil, from a city called Curitiba, it's in the south.",
+                false,
+            ),
+        ];
+        let mut false_positives = 0;
+        for (tutor, text, expect) in samples {
+            let req = analysis_request(&profile("B1"), &model, &known, Some(tutor), text).unwrap();
+            let a = analyze(&p, req, text).await.unwrap();
+            println!("\n=== {text}\n{a:#?}");
+            if expect {
+                assert!(!a.corrections.is_empty(), "missed mistakes in: {text}");
+            } else if !a.corrections.is_empty() {
+                false_positives += 1;
+            }
+        }
+        assert_eq!(false_positives, 0, "flagged a correct sentence");
     }
 }
