@@ -35,7 +35,9 @@ The tutor is a friendly, patient conversation partner that adapts to the learner
 yarn install            # JS deps
 yarn tauri dev          # run the app (dev)
 yarn typecheck          # tsc --noEmit
-yarn lint               # eslint
+yarn lint               # eslint (flat config, typescript-eslint + react-hooks)
+yarn format             # prettier (format:check in CI)
+. "$HOME/.cargo/env"    # if cargo isn't on PATH in a non-login shell
 cd src-tauri && cargo fmt && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo test
 yarn tauri build        # release bundle
