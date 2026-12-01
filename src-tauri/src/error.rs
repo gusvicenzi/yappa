@@ -18,6 +18,12 @@ pub enum AppError {
     #[error("Tauri error: {0}")]
     Tauri(#[from] tauri::Error),
 
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+
+    #[error("database migration failed: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+
     #[error("{0} not found")]
     NotFound(String),
 
@@ -36,6 +42,7 @@ impl AppError {
             AppError::Io(_) => "io",
             AppError::Json(_) => "json",
             AppError::Tauri(_) => "tauri",
+            AppError::Db(_) | AppError::Migrate(_) => "db",
             AppError::NotFound(_) => "not_found",
             AppError::Invalid(_) => "invalid",
             AppError::Engine { .. } => "engine",

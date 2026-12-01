@@ -34,8 +34,18 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
-            tracing::info!(data_dir = %data_dir.display(), "starting Yappa");
-            app.manage(AppState { data_dir });
+            let db_path = data_dir.join(db::DB_FILE_NAME);
+            tracing::info!(db = %db_path.display(), "starting Yappa");
+
+            // `setup` is synchronous, so we block once at startup to open the
+            // DB and run migrations before any command can use it.
+            let db = tauri::async_runtime::block_on(db::connect(&db_path))?;
+
+            app.manage(AppState {
+                data_dir,
+                db_path,
+                db,
+            });
             Ok(())
         })
         .run(tauri::generate_context!())
