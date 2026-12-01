@@ -252,27 +252,40 @@ function Bubble({
   );
 }
 
-/** Transcribed words, underlined when the recognizer wasn't sure. */
+/**
+ * Transcribed words, underlined when the recognizer wasn't sure. Hovering a
+ * word shows its confidence. (A custom tooltip: the macOS webview Tauri uses
+ * doesn't display native `title` tooltips.)
+ */
 function SpokenText({ words }: { words: WordView[] }) {
   return (
     <span>
-      {words.map((w, i) => (
-        <span key={i}>
-          {i > 0 && " "}
-          <span
-            title={`${Math.round(w.confidence * 100)}% confident`}
-            className={
-              w.confidence < 0.5
-                ? "underline decoration-rose-300 decoration-wavy decoration-2"
-                : w.confidence < 0.8
-                  ? "underline decoration-amber-300 decoration-dotted decoration-2"
-                  : undefined
-            }
-          >
-            {w.text}
+      {words.map((w, i) => {
+        const pct = Math.round(w.confidence * 100);
+        return (
+          <span key={i}>
+            {i > 0 && " "}
+            <span
+              aria-label={`${w.text}, ${pct}% confident`}
+              className={`group relative cursor-default ${
+                w.confidence < 0.5
+                  ? "underline decoration-rose-300 decoration-wavy decoration-2"
+                  : w.confidence < 0.8
+                    ? "underline decoration-amber-300 decoration-dotted decoration-2"
+                    : ""
+              }`}
+            >
+              {w.text}
+              <span
+                role="tooltip"
+                className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 -translate-x-1/2 rounded bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white no-underline opacity-0 shadow transition-opacity group-hover:opacity-100"
+              >
+                {pct}% confident
+              </span>
+            </span>
           </span>
-        </span>
-      ))}
+        );
+      })}
     </span>
   );
 }
