@@ -1,17 +1,18 @@
-// TEMPORARY: the skeleton defines types before commands use them.
-// Remove at M0.8, when everything is wired, so clippy catches real dead code.
-#![allow(dead_code)]
-
 mod audio;
 mod commands;
 mod db;
 mod engines;
 mod error;
+// The engine APIs are defined ahead of their first callers. Remove each
+// `allow` when the engine is wired in: llm (M1), stt (M2), tts (M3).
+#[allow(dead_code)]
 mod llm;
 mod models;
 mod settings;
 mod state;
+#[allow(dead_code)]
 mod stt;
+#[allow(dead_code)]
 mod tts;
 mod tutor;
 

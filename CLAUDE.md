@@ -16,7 +16,7 @@ The user is a full-stack TypeScript/React/Node engineer who is **new to Rust**. 
 - **Package manager:** Yarn 4 via Corepack (`nodeLinker: node-modules`). Never use npm or pnpm.
 - **Frontend:** React + TypeScript + Vite + Tailwind. No Next.js. Keep the UI simple.
 - **Backend:** all heavy work runs in Rust (audio, STT, LLM/TTS calls, persistence). The frontend only renders and calls commands.
-- **DB:** SQLite via `sqlx`. Use the runtime query API (`query_as` + `FromRow`), **not** the `query!` macros. Migrations go in `src-tauri/migrations/`, embedded via `sqlx::migrate!()`, and are append-only. The DB file is `<app_data_dir>/yappa.db`.
+- **DB:** SQLite via `sqlx`. Use the runtime query API (`query_as` + `FromRow`), **not** the `query!` macros. Migrations go in `src-tauri/migrations/`, embedded via `sqlx::migrate!()`, and are append-only. sqlx 0.9 only accepts `&'static str` SQL (an injection guard), so write queries as literals with `?` binds, never with `format!`. The DB file is `<app_data_dir>/yappa.db`.
 - **IDs and time:** IDs are TEXT UUIDv7. Timestamps are ISO-8601 UTC TEXT.
 - **Pluggable engines:** the `LlmProvider`, `SttEngine`, and `TtsEngine` traits (`async-trait`, used as `Arc<dyn …>`) are chosen from settings.
   - MVP engines: `OllamaProvider` (localhost:11434, streaming, `think: false`), `WhisperStt` (whisper-rs + Metal, word timestamps/confidence), and `OllamaTts` (`/v1/audio/speech`, model `phonon`).
@@ -51,8 +51,9 @@ yarn tauri build        # release bundle
 4. **When something only the user can do** comes up (install a tool, pull a model, grant a permission), give the exact command or step, then wait.
 5. **Keep `commands/` thin.** Logic lives in `tutor/` and the engine modules, so it is testable without Tauri. Each engine has a `Stub*` implementation for tests.
 6. **Streaming to the UI:** use `tauri::ipc::Channel<TurnEvent>` for per-request streams and `app.emit()` for global events (`models://progress`, `analysis://ready`, `audio://level`, `vad://state`). Hand-written TS mirrors of Rust IPC types live in `src/lib/ipc.ts`; keep them in sync.
-7. **Threading:** `cpal` and `rodio` streams are not `Send`, so each lives on a dedicated thread controlled via channels. Whisper inference runs in `spawn_blocking`.
-8. **Multi-language:** every learner-facing row has `target_lang`. Language-specific behavior goes in `tutor/language.rs` (`LanguagePack`), never hard-coded "English" in logic.
+7. **Dead code:** don't add crate-wide `#![allow(dead_code)]`. Engine modules that are defined ahead of use carry a labeled `#[allow(dead_code)]` in `lib.rs`; remove it when the engine is wired in.
+8. **Threading:** `cpal` and `rodio` streams are not `Send`, so each lives on a dedicated thread controlled via channels. Whisper inference runs in `spawn_blocking`.
+9. **Multi-language:** every learner-facing row has `target_lang`. Language-specific behavior goes in `tutor/language.rs` (`LanguagePack`), never hard-coded "English" in logic.
 
 ## Layout
 

@@ -24,6 +24,7 @@ pub enum AppError {
     #[error("database migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
 
+    #[allow(dead_code)] // first used by session commands (M1)
     #[error("{0} not found")]
     NotFound(String),
 
@@ -31,6 +32,7 @@ pub enum AppError {
     Invalid(String),
 
     /// An engine (LLM/STT/TTS) failed or is unavailable.
+    #[allow(dead_code)] // first used by OllamaProvider (M1)
     #[error("{engine}: {message}")]
     Engine { engine: String, message: String },
 }

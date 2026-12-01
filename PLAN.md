@@ -23,14 +23,14 @@ Facts verified on 2026-12-01:
 
 ## M0 — Skeleton
 
-- [ ] **M0.1** 🔎 `git init`, `.gitignore`, MIT `LICENSE`, `README.md` stub. Pin Yarn 4 (`packageManager`, `.yarnrc.yml` with `nodeLinker: node-modules`).
-- [ ] **M0.2** 🔎 Scaffold Tauri 2 + React + TS + Vite with `yarn create tauri-app`. Set app id `dev.yappa.app` and window title "Yappa".
-- [ ] **M0.3** 🔎 Add Tailwind (current Vite plugin setup), a `yarn typecheck` script (`tsc --noEmit`), Prettier, and ESLint (flat config).
-- [ ] **M0.4** Create the Rust module layout (`audio/ stt/ tts/ llm/ db/ tutor/ commands/ models/`), plus `error.rs` (`AppError` via `thiserror`), `state.rs`, and `tracing` logging.
-- [ ] **M0.5** Define the three engine traits and their shared types. Add `Stub*` impls and an `EngineRegistry` that picks impls from settings. Add a unit test per stub.
-- [ ] **M0.6** 🔎 Add `sqlx` (sqlite, runtime-tokio) and migration `0001_init.sql` with the full schema and indexes from ARCHITECTURE.md. Open the pool in `app_data_dir` on startup and run migrations. Add a test that migrations apply to `sqlite::memory:`.
-- [ ] **M0.7** Add a `Settings` struct (sectioned, serde defaults), a settings repo (load/save), and the `get_settings` / `update_settings` / `get_app_info` commands. On first run, seed a default `learner_profile` (en target, B1).
-- [ ] **M0.8** Hello screen: show the app version, DB path, and active engine ids (from `get_app_info`).
+- [x] **M0.1** 🔎 `git init`, `.gitignore`, MIT `LICENSE`, `README.md` stub. Pin Yarn 4 (`packageManager`, `.yarnrc.yml` with `nodeLinker: node-modules`).
+- [x] **M0.2** 🔎 Scaffold Tauri 2 + React + TS + Vite with `yarn create tauri-app`. Set app id `dev.yappa.app` and window title "Yappa".
+- [x] **M0.3** 🔎 Add Tailwind (current Vite plugin setup), a `yarn typecheck` script (`tsc --noEmit`), Prettier, and ESLint (flat config).
+- [x] **M0.4** Create the Rust module layout (`audio/ stt/ tts/ llm/ db/ tutor/ commands/ models/`), plus `error.rs` (`AppError` via `thiserror`), `state.rs`, and `tracing` logging.
+- [x] **M0.5** Define the three engine traits and their shared types. Add `Stub*` impls and an `EngineRegistry` that picks impls from settings. Add a unit test per stub.
+- [x] **M0.6** 🔎 Add `sqlx` (sqlite, runtime-tokio) and migration `0001_init.sql` with the full schema and indexes from ARCHITECTURE.md. Open the pool in `app_data_dir` on startup and run migrations. Add a test that migrations apply to `sqlite::memory:`.
+- [x] **M0.7** Add a `Settings` struct (sectioned, serde defaults), a settings repo (load/save), and the `get_settings` / `update_settings` / `get_app_info` commands. On first run, seed a default `learner_profile` (en target, B1).
+- [x] **M0.8** Hello screen: show the app version, DB path, and active engine ids (from `get_app_info`).
 
 **Try it:** `yarn tauri dev` opens the "Hello" screen showing the DB path, and `~/Library/Application Support/dev.yappa.app/yappa.db` exists with all tables (`sqlite3 … .tables`).
 
