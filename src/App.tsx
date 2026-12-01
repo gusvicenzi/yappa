@@ -45,6 +45,15 @@ function App() {
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
 
+  async function saveHandsFree(handsFree: boolean) {
+    if (!settings) return;
+    try {
+      setSettings(await api.updateSettings({ ...settings, vad: { ...settings.vad, handsFree } }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
   // A summary is written in the background after a session ends.
   useEffect(() => {
     const unlisten = listen("session://summary", () => refreshSessions());
@@ -126,6 +135,8 @@ function App() {
             model={activeModel}
             onTurnDone={refreshSessions}
             onBusyChange={setBusy}
+            handsFree={settings?.vad.handsFree ?? false}
+            onHandsFreeChange={(on) => void saveHandsFree(on)}
           />
         ) : active ? (
           <EndedSession

@@ -64,6 +64,8 @@ export interface VadSettings {
   minSpeechMs: number;
   /** Silence this long ends the utterance. */
   endSilenceMs: number;
+  /** Listen continuously; the turn ends when the learner stops talking. */
+  handsFree: boolean;
 }
 
 /** Payload of the global `vad://state` event. */
@@ -276,7 +278,8 @@ export const api = {
   /** Say a sample sentence in `voice` (null = engine default). */
   previewVoice: (voice: string | null) => invoke<void>("preview_voice", { voice }),
 
-  startRecording: () => invoke<void>("start_recording"),
+  /** Hands-free: the mic waits for speech, and `vad://state` reports when it ends. */
+  startRecording: (handsFree = false) => invoke<void>("start_recording", { handsFree }),
   cancelRecording: () => invoke<void>("cancel_recording"),
   /** Resolves with the tutor reply, or null if no speech was recognized. */
   stopRecording: (sessionId: string, onEvent: (e: TurnEvent) => void) => {

@@ -6,6 +6,7 @@
 //! through a channel and gets the samples back when it ends, a bit like
 //! spawning a worker and awaiting its result.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -19,6 +20,10 @@ use crate::error::{AppError, AppResult};
 /// Hard cap on one push-to-talk recording. Longer audio is dropped (and
 /// Whisper works best on short utterances anyway).
 pub const MAX_RECORDING: Duration = Duration::from_secs(60);
+
+/// Hands-free: audio kept from before voice detection fired, so the start
+/// of the first word isn't cut off.
+pub const PREROLL: Duration = Duration::from_millis(1000);
 
 /// How often the input level is reported while recording.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(50);
@@ -51,15 +56,23 @@ pub type LevelCallback = Box<dyn Fn(f32) + Send + 'static>;
 /// Closes when the recording stops.
 pub type Tap = mpsc::Sender<Vec<f32>>;
 
+/// Hands-free: while this is `false`, only the last `PREROLL` of audio is
+/// kept (the learner hasn't started talking yet). Voice detection sets it.
+pub type Gate = Arc<AtomicBool>;
+
 /// Start recording from the default input device. Returns once the stream
 /// is running, or with an error (no mic, permission denied, ...).
-pub fn start(on_level: LevelCallback, tap: Option<Tap>) -> AppResult<Recording> {
+pub fn start(
+    on_level: LevelCallback,
+    tap: Option<Tap>,
+    gate: Option<Gate>,
+) -> AppResult<Recording> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<AppResult<u32>>();
 
     let thread = std::thread::Builder::new()
         .name("yappa-mic".into())
-        .spawn(move || record_thread(stop_rx, ready_tx, on_level, tap))?;
+        .spawn(move || record_thread(stop_rx, ready_tx, on_level, tap, gate))?;
 
     match ready_rx.recv() {
         Ok(Ok(sample_rate)) => Ok(Recording {
@@ -97,7 +110,11 @@ struct OpenStream {
     buffer: Arc<Mutex<Vec<f32>>>,
 }
 
-fn open_default_input(on_level: LevelCallback, tap: Option<Tap>) -> AppResult<OpenStream> {
+fn open_default_input(
+    on_level: LevelCallback,
+    tap: Option<Tap>,
+    gate: Option<Gate>,
+) -> AppResult<OpenStream> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -125,6 +142,8 @@ fn open_default_input(on_level: LevelCallback, tap: Option<Tap>) -> AppResult<Op
         on_level,
         last_level: Instant::now(),
         tap,
+        gate,
+        preroll_samples: (sample_rate as u128 * PREROLL.as_millis() / 1000) as usize,
     };
 
     let stream = match config.sample_format() {
@@ -149,8 +168,9 @@ fn record_thread(
     ready_tx: mpsc::Sender<AppResult<u32>>,
     on_level: LevelCallback,
     tap: Option<Tap>,
+    gate: Option<Gate>,
 ) -> AppResult<Captured> {
-    let open = match open_default_input(on_level, tap) {
+    let open = match open_default_input(on_level, tap, gate) {
         Ok(open) => {
             let _ = ready_tx.send(Ok(open.sample_rate));
             open
@@ -181,6 +201,8 @@ struct Sink {
     on_level: LevelCallback,
     last_level: Instant,
     tap: Option<Tap>,
+    gate: Option<Gate>,
+    preroll_samples: usize,
 }
 
 impl Sink {
@@ -201,6 +223,15 @@ impl Sink {
         if let Ok(mut buf) = self.buffer.lock() {
             let room = self.max_samples.saturating_sub(buf.len());
             buf.extend(mono.into_iter().take(room));
+            let waiting = self
+                .gate
+                .as_ref()
+                .is_some_and(|g| !g.load(Ordering::Relaxed));
+            // Trim in batches (every ~100 ms of extra audio), not per callback.
+            if waiting && buf.len() > self.preroll_samples + self.preroll_samples / 10 {
+                let cut = buf.len() - self.preroll_samples;
+                buf.drain(..cut);
+            }
         }
     }
 }
@@ -286,6 +317,8 @@ mod tests {
             on_level: Box::new(move |v| l2.lock().unwrap().push(v)),
             last_level: Instant::now() - LEVEL_INTERVAL,
             tap: None,
+            gate: None,
+            preroll_samples: 0,
         };
         sink.push(&[0.1f32, 0.2, 0.3]);
         sink.push(&[0.4f32, 0.5, 0.6]);
@@ -293,11 +326,40 @@ mod tests {
         assert_eq!(levels.lock().unwrap().len(), 1, "throttled to one report");
     }
 
+    #[test]
+    fn gated_sink_keeps_only_the_preroll_until_armed() {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let gate: Gate = Arc::new(AtomicBool::new(false));
+        let mut sink = Sink {
+            buffer: buffer.clone(),
+            channels: 1,
+            max_samples: 1_000,
+            on_level: Box::new(|_| {}),
+            last_level: Instant::now(),
+            tap: None,
+            gate: Some(gate.clone()),
+            preroll_samples: 10,
+        };
+        for i in 0..50 {
+            sink.push(&[i as f32]);
+        }
+        let kept = buffer.lock().unwrap().clone();
+        assert!(kept.len() <= 11, "{}", kept.len());
+        assert_eq!(kept.last(), Some(&49.0), "the newest audio is kept");
+
+        gate.store(true, Ordering::Relaxed);
+        sink.push(&[0.5; 100]);
+        assert!(
+            buffer.lock().unwrap().len() >= 100,
+            "armed: everything is kept"
+        );
+    }
+
     /// Records 2 s from the real default mic: `cargo test live_record -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn live_record() {
-        let rec = start(Box::new(|_| {}), None).unwrap();
+        let rec = start(Box::new(|_| {}), None, None).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         let c = rec.stop().unwrap();
         println!(

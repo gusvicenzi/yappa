@@ -14,6 +14,7 @@
 //! Each turn has a `CancellationToken`; `Speaker::stop()` (Stop button, or
 //! the learner starting to talk) cancels it and silences the speakers.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
@@ -38,6 +39,9 @@ pub type ErrorCallback = Arc<dyn Fn(AppError) + Send + Sync>;
 pub struct Speaker {
     playback: Arc<Playback>,
     current: Mutex<Option<CancellationToken>>,
+    /// Speech workers still running (they may be synthesizing the next
+    /// sentence while nothing plays).
+    workers: Arc<AtomicUsize>,
 }
 
 impl Speaker {
@@ -45,6 +49,7 @@ impl Speaker {
         Self {
             playback: Arc::new(playback),
             current: Mutex::new(None),
+            workers: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -61,7 +66,9 @@ impl Speaker {
         *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
 
         let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let alive = WorkerAlive::new(self.workers.clone());
         tokio::spawn(speak_worker(
+            alive,
             rx,
             tts,
             opts,
@@ -89,6 +96,29 @@ impl Speaker {
     pub fn is_playing(&self) -> bool {
         self.playback.is_playing()
     }
+
+    /// The tutor is talking or about to: audio is queued, or a reply is
+    /// still being synthesized (including the gaps between sentences).
+    pub fn is_speaking(&self) -> bool {
+        self.playback.is_playing() || self.workers.load(Ordering::SeqCst) > 0
+    }
+}
+
+/// Counts a running speech worker; the count drops when the worker ends,
+/// however it ends (Rust's `Drop` runs like a `finally`).
+struct WorkerAlive(Arc<AtomicUsize>);
+
+impl WorkerAlive {
+    fn new(count: Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for WorkerAlive {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Handle for one reply. Dropping it means "no more sentences"; the worker
@@ -107,6 +137,7 @@ impl SentenceSink for SpeechTurn {
 }
 
 async fn speak_worker(
+    _alive: WorkerAlive,
     mut rx: mpsc::UnboundedReceiver<String>,
     tts: Arc<dyn TtsEngine>,
     opts: TtsOptions,
@@ -177,11 +208,14 @@ pub(crate) mod tests {
         );
         turn.say("Hello there.");
         turn.say("How are you?");
+        assert!(speaker.is_speaking(), "the worker counts before any audio");
         drop(turn);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(speaker.is_playing(), "silent clips queued");
         speaker.stop();
         assert!(!speaker.is_playing());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(!speaker.is_speaking(), "worker finished");
         assert!(errors.lock().unwrap().is_empty());
     }
 

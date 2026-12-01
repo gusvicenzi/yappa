@@ -1,6 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, errorMessage, type Message, type TurnEvent } from "../lib/ipc";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { api, errorMessage, type Message, type TurnEvent, type VadState } from "../lib/ipc";
 import { CorrectionsPanel } from "./CorrectionsPanel";
 import { PushToTalk } from "./PushToTalk";
 
@@ -10,17 +17,30 @@ interface Props {
   /** Called after each completed turn (to refresh the session list). */
   onTurnDone: () => void;
   onBusyChange: (busy: boolean) => void;
+  /** Hands-free mode (saved in settings): listen and end turns automatically. */
+  handsFree: boolean;
+  onHandsFreeChange: (on: boolean) => void;
 }
 
-/** What the turn is doing right now. */
-type Phase = "idle" | "recording" | "transcribing" | "replying";
+/**
+ * What the turn is doing right now. `listening` is hands-free waiting for
+ * the learner to start talking; it isn't "busy" (you can still type).
+ */
+type Phase = "idle" | "listening" | "recording" | "transcribing" | "replying";
 
 interface WordView {
   text: string;
   confidence: number;
 }
 
-export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) {
+export function ChatView({
+  sessionId,
+  model,
+  onTurnDone,
+  onBusyChange,
+  handsFree,
+  onHandsFreeChange,
+}: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [words, setWords] = useState<Record<string, WordView[]>>({});
   const [draft, setDraft] = useState("");
@@ -31,6 +51,11 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
   /** The tutor's voice is playing (from the `tts://state` event). */
   const [speaking, setSpeaking] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  /** Latest phase, for event listeners that outlive a render. */
+  const phaseRef = useRef<Phase>("idle");
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -57,7 +82,17 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages, streaming, phase]);
 
-  useEffect(() => onBusyChange(phase !== "idle"), [phase, onBusyChange]);
+  useEffect(() => onBusyChange(phase !== "idle" && phase !== "listening"), [phase, onBusyChange]);
+
+  // Leaving the conversation (or the app re-rendering it) closes the mic.
+  useEffect(
+    () => () => {
+      if (phaseRef.current === "listening" || phaseRef.current === "recording") {
+        void api.cancelRecording().catch(() => {});
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const offState = listen<{ playing: boolean }>("tts://state", (e) =>
@@ -77,7 +112,7 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
     setSpeaking(false);
   }
 
-  const busy = phase !== "idle";
+  const busy = phase !== "idle" && phase !== "listening";
 
   function onTurnEvent(event: TurnEvent) {
     switch (event.type) {
@@ -85,7 +120,11 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
         setPhase("transcribing");
         break;
       case "nothingHeard":
-        setNotice("I didn't catch that. Hold the button while you speak.");
+        setNotice(
+          handsFree
+            ? "I didn't catch that. Try again."
+            : "I didn't catch that. Hold the button while you speak.",
+        );
         break;
       case "userMessage":
         setMessages((m) => [...m, event.message]);
@@ -124,6 +163,7 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
     setDraft("");
     setError(null);
     setNotice(null);
+    if (phase === "listening") await api.cancelRecording().catch(() => {});
     setPhase("replying");
     try {
       await api.sendTextMessage(sessionId, text, onTurnEvent);
@@ -153,6 +193,44 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
     }
   }
 
+  /** Hands-free: open the mic and wait for the learner to talk. */
+  const opening = useRef(false);
+  const handsFreeRef = useRef(handsFree);
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+  }, [handsFree]);
+  const startListening = useCallback(async () => {
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      await api.startRecording(true);
+      if (handsFreeRef.current) setPhase("listening");
+      else await api.cancelRecording(); // switched off while opening
+    } catch (err) {
+      // Don't retry in a loop (e.g. no voice detection model): switch off.
+      setError(errorMessage(err));
+      onHandsFreeChange(false);
+    } finally {
+      opening.current = false;
+    }
+  }, [onHandsFreeChange]);
+
+  // Re-open the mic whenever hands-free is on and nothing else is going on.
+  // (From a timer so the effect itself sets no state.)
+  useEffect(() => {
+    if (!handsFree || phase !== "idle") return;
+    const timer = setTimeout(() => void startListening(), 50);
+    return () => clearTimeout(timer);
+  }, [handsFree, phase, startListening]);
+
+  // Switching hands-free off while the mic waits closes it.
+  useEffect(() => {
+    if (!handsFree && phaseRef.current === "listening") {
+      void api.cancelRecording().catch(() => {});
+      setPhase("idle");
+    }
+  }, [handsFree]);
+
   async function stopRecording() {
     setPhase("transcribing");
     try {
@@ -164,6 +242,23 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
       finishTurn();
     }
   }
+
+  // Hands-free: voice detection says when the learner starts and stops.
+  const stopRef = useRef(stopRecording);
+  useEffect(() => {
+    stopRef.current = stopRecording;
+  });
+  useEffect(() => {
+    if (!handsFree) return;
+    const unlisten = listen<VadState>("vad://state", (e) => {
+      const now = phaseRef.current;
+      if (e.payload.speaking && now === "listening") setPhase("recording");
+      else if (!e.payload.speaking && now === "recording") void stopRef.current();
+    });
+    return () => {
+      void unlisten.then((off) => off());
+    };
+  }, [handsFree]);
 
   async function cancelRecording(reason: "tooShort" | "aborted") {
     await api.cancelRecording().catch(() => {});
@@ -184,6 +279,22 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
           <h2 className="text-sm font-medium text-slate-700">Conversation</h2>
           <div className="flex items-center gap-3">
+            <label
+              className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium select-none ${
+                handsFree
+                  ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                  : "border-slate-200 text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={handsFree}
+                disabled={busy && !handsFree}
+                onChange={(e) => onHandsFreeChange(e.target.checked)}
+                className="accent-indigo-600"
+              />
+              Hands-free
+            </label>
             {speaking && (
               <button
                 type="button"
@@ -202,13 +313,20 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
             {messages.length === 0 && !busy && (
               <p className="py-12 text-center text-slate-500">
-                Say hello! Hold the talk button (or Space) and speak, or type below.
+                {handsFree
+                  ? "Say hello! Just start talking, or type below."
+                  : "Say hello! Hold the talk button (or Space) and speak, or type below."}
               </p>
             )}
             {messages.map((m) => (
               <Bubble key={m.id} role={m.role} text={m.text} words={words[m.id]} />
             ))}
             {phase === "recording" && <StatusBubble mine text="Listening…" />}
+            {phase === "listening" && !speaking && (
+              <p className="py-1 text-center text-xs text-slate-400">
+                Hands-free: just start talking.
+              </p>
+            )}
             {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}
             {streaming !== null && (
               <Bubble role="tutor" text={streaming} pending={streaming.length === 0} />
@@ -226,13 +344,21 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
 
         <form onSubmit={send} className="border-t border-slate-200 bg-white px-6 py-4">
           <div className="mx-auto flex max-w-2xl items-end gap-2">
-            <PushToTalk
-              disabled={busy}
-              recording={phase === "recording"}
-              onStart={() => void startRecording()}
-              onStop={() => void stopRecording()}
-              onCancel={(reason) => void cancelRecording(reason)}
-            />
+            {handsFree ? (
+              <HandsFreeButton
+                phase={phase}
+                tutorSpeaking={speaking}
+                onSendNow={() => void stopRecording()}
+              />
+            ) : (
+              <PushToTalk
+                disabled={busy}
+                recording={phase === "recording"}
+                onStart={() => void startRecording()}
+                onStop={() => void stopRecording()}
+                onCancel={(reason) => void cancelRecording(reason)}
+              />
+            )}
             <textarea
               ref={inputRef}
               value={draft}
@@ -324,6 +450,61 @@ function SpokenText({ words }: { words: WordView[] }) {
         );
       })}
     </span>
+  );
+}
+
+/**
+ * Hands-free mic status. While the learner talks it doubles as "Send now",
+ * for when background noise keeps the turn from ending on its own.
+ */
+function HandsFreeButton({
+  phase,
+  tutorSpeaking,
+  onSendNow,
+}: {
+  phase: Phase;
+  tutorSpeaking: boolean;
+  onSendNow: () => void;
+}) {
+  const [level, setLevel] = useState(0);
+  const open = phase === "listening" || phase === "recording";
+  useEffect(() => {
+    if (!open) return;
+    const unlisten = listen<{ level: number }>("audio://level", (e) => setLevel(e.payload.level));
+    return () => {
+      setLevel(0);
+      void unlisten.then((off) => off());
+    };
+  }, [open]);
+
+  const label =
+    phase === "recording"
+      ? "Send now"
+      : phase === "listening"
+        ? tutorSpeaking
+          ? "Tutor speaking…"
+          : "Listening…"
+        : phase === "transcribing"
+          ? "Transcribing…"
+          : "Thinking…";
+  return (
+    <button
+      type="button"
+      onClick={onSendNow}
+      disabled={phase !== "recording"}
+      className={`relative flex h-11 w-36 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-md px-4 text-sm font-medium text-white select-none ${
+        phase === "recording" ? "bg-rose-600 hover:bg-rose-500" : "bg-indigo-600"
+      } ${open ? "" : "opacity-60"}`}
+    >
+      {open && !tutorSpeaking && (
+        <span
+          aria-hidden
+          className="absolute inset-y-0 left-0 bg-white/25 transition-[width] duration-75"
+          style={{ width: `${Math.min(100, level * 400)}%` }}
+        />
+      )}
+      <span className="relative">{label}</span>
+    </button>
   );
 }
 

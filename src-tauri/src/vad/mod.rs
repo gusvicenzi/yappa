@@ -48,6 +48,9 @@ pub struct VadSettings {
     pub min_speech_ms: u32,
     /// Silence this long after speech ends the utterance.
     pub end_silence_ms: u32,
+    /// Hands-free mode (M5.2): listen continuously and end each turn when
+    /// the learner stops talking. Push-to-talk is used when off.
+    pub hands_free: bool,
 }
 
 impl Default for VadSettings {
@@ -57,6 +60,7 @@ impl Default for VadSettings {
             end_threshold: 0.35,
             min_speech_ms: 250,
             end_silence_ms: 900,
+            hands_free: false,
         }
     }
 }
@@ -70,6 +74,7 @@ impl VadSettings {
             end_threshold: self.end_threshold.clamp(0.01, start),
             min_speech_ms: self.min_speech_ms.clamp(FRAME_MS, 2_000),
             end_silence_ms: self.end_silence_ms.clamp(200, 5_000),
+            hands_free: self.hands_free,
         }
     }
 }
@@ -150,7 +155,9 @@ impl Detector {
     }
 
     /// Feed mono samples at the device rate; returns events in order.
-    pub fn push(&mut self, samples: &[f32]) -> AppResult<Vec<VadEvent>> {
+    /// While `muted` (e.g. the tutor is talking), every frame counts as
+    /// silence, but the model still runs so its state stays continuous.
+    pub fn push(&mut self, samples: &[f32], muted: bool) -> AppResult<Vec<VadEvent>> {
         self.resampler.process(samples, &mut self.pending);
         let mut events = Vec::new();
         let mut used = 0;
@@ -158,7 +165,7 @@ impl Detector {
             let frame = &self.pending[used..used + FRAME_SAMPLES];
             used += FRAME_SAMPLES;
             let prob = self.model.probability(frame)?;
-            events.extend(self.machine.update(prob));
+            events.extend(self.machine.update(if muted { 0.0 } else { prob }));
         }
         self.pending.drain(..used);
         Ok(events)
@@ -166,12 +173,14 @@ impl Detector {
 }
 
 /// Run a detector on its own thread until `chunks` closes (the recording
-/// stopped). `on_event` is called from that thread.
+/// stopped). `muted` is checked per chunk; `on_event` is called from that
+/// thread.
 pub fn spawn_listener(
     make_model: impl FnOnce() -> AppResult<Box<dyn SpeechModel>> + Send + 'static,
     device_rate: u32,
     cfg: VadSettings,
     chunks: mpsc::Receiver<Vec<f32>>,
+    muted: impl Fn() -> bool + Send + 'static,
     mut on_event: impl FnMut(VadEvent) + Send + 'static,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
@@ -188,7 +197,7 @@ pub fn spawn_listener(
             let mut detector = Detector::new(model, device_rate, &cfg);
             // `recv` returns Err once every sender is dropped (mic closed).
             while let Ok(chunk) = chunks.recv() {
-                match detector.push(&chunk) {
+                match detector.push(&chunk, muted()) {
                     Ok(events) => events.into_iter().for_each(&mut on_event),
                     Err(e) => {
                         tracing::warn!(error = %e, "voice detection failed");
@@ -240,6 +249,7 @@ mod tests {
             end_threshold: 0.995,
             min_speech_ms: 0,
             end_silence_ms: 0,
+            hands_free: true,
         }
         .sanitized();
         assert_eq!(s.start_threshold, 0.99);
@@ -260,9 +270,14 @@ mod tests {
         let mut events = Vec::new();
         // Feed in odd-sized chunks, like a real audio callback.
         for chunk in loud.chunks(441).chain(quiet.chunks(441)) {
-            events.extend(d.push(chunk).unwrap());
+            events.extend(d.push(chunk, false).unwrap());
         }
         assert_eq!(events, vec![VadEvent::SpeechStart, VadEvent::SpeechEnd]);
+
+        // Muted (the tutor is talking): loud audio is ignored.
+        for chunk in loud.chunks(441) {
+            assert!(d.push(chunk, true).unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -274,6 +289,7 @@ mod tests {
             16_000,
             VadSettings::default(),
             rx,
+            || false,
             move |e| ev_tx.send(e).unwrap(),
         )
         .unwrap();

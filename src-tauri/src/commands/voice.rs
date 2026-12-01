@@ -1,6 +1,9 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::audio::capture;
 use crate::db::messages::Message;
@@ -24,12 +27,25 @@ struct VadState {
     speaking: bool,
 }
 
-/// Start push-to-talk recording. Fails fast if the speech model isn't
-/// downloaded yet, so the learner doesn't talk into the void.
+/// Start recording. Fails fast if the speech model isn't downloaded yet, so
+/// the learner doesn't talk into the void.
+///
+/// - Push-to-talk (`hands_free = false`): the tutor stops talking and
+///   everything is recorded until `stop_recording`.
+/// - Hands-free: the mic opens right away but keeps only a short pre-roll
+///   until voice detection hears the learner (and it ignores the tutor's own
+///   voice while a reply is playing). The UI ends the turn with
+///   `stop_recording` when `vad://state` reports `speaking: false`.
 #[tauri::command]
-pub async fn start_recording(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
-    // The learner is talking: the tutor stops (no talking over each other).
-    state.speaker.stop();
+pub async fn start_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hands_free: bool,
+) -> AppResult<()> {
+    if !hands_free {
+        // The learner is talking: the tutor stops (no talking over each other).
+        state.speaker.stop();
+    }
 
     let settings = crate::settings::load(&state.db).await?;
     if settings.engines.stt == whisper::ID
@@ -45,27 +61,42 @@ pub async fn start_recording(app: AppHandle, state: State<'_, AppState>) -> AppR
     // Voice detection runs only once its model is downloaded.
     let vad_model =
         models::installed_path(&state.db, &state.data_dir, vad::SILERO_MODEL_ID).await?;
+    if hands_free && vad_model.is_none() {
+        return Err(AppError::Invalid(
+            "Download the voice detection model in Settings to use hands-free mode.".into(),
+        ));
+    }
 
     let mut slot = state.recording.lock().unwrap_or_else(|p| p.into_inner());
     if slot.is_some() {
         return Err(AppError::Invalid("already recording".into()));
     }
     let (tap, chunks) = std::sync::mpsc::channel();
+    // Rust note: `Arc<AtomicBool>` is a thread-safe shared flag; the VAD
+    // thread flips it and the audio callback reads it.
+    let gate = hands_free.then(|| Arc::new(AtomicBool::new(false)));
     let level_app = app.clone();
     let recording = capture::start(
         Box::new(move |level| {
             let _ = level_app.emit("audio://level", Level { level });
         }),
         vad_model.is_some().then_some(tap),
+        gate.clone(),
     )?;
     if let Some(path) = vad_model {
+        let speaker_app = app.clone();
         vad::spawn_listener(
             move || Ok(Box::new(SileroVad::load(&path)?) as Box<dyn vad::SpeechModel>),
             recording.sample_rate(),
             settings.vad.clone(),
             chunks,
+            // Hands-free must not hear the tutor's reply as the learner.
+            move || hands_free && speaker_app.state::<AppState>().speaker.is_speaking(),
             move |event| {
                 let speaking = event == VadEvent::SpeechStart;
+                if speaking && let Some(gate) = &gate {
+                    gate.store(true, Ordering::Relaxed); // keep the utterance
+                }
                 let _ = app.emit("vad://state", VadState { speaking });
             },
         )?;

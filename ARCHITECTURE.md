@@ -158,6 +158,15 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 - `VadMachine` turns probabilities into `SpeechStart` / `SpeechEnd` using hysteresis (start ≥ `startThreshold` 0.5, silence < `endThreshold` 0.35). Speech must last `minSpeechMs` (250) to count, and `endSilenceMs` (900) of silence ends it. These values are the `vad` settings section.
 - Transitions are emitted as `vad://state { speaking }`. Voice detection is used only when the Silero model is installed (catalog id `silero-vad`, kind `vad`, 2.2 MB, pinned to v6.3 on GitHub, MIT). Without it, push-to-talk works as before.
 
+**Hands-free mode (M5.2).** Turning on `vad.handsFree` (the toggle in the conversation header) switches the talk button for a hands-free loop. The UI drives the loop and reuses the push-to-talk commands:
+1. When the conversation is idle, the UI calls `start_recording(handsFree: true)`. This requires the Silero model. The mic opens with a capture **gate** (`Arc<AtomicBool>`): until voice detection fires `SpeechStart`, the capture buffer keeps only the last `PREROLL` (1 s). Waiting silently therefore never fills the 60 s cap, and Whisper doesn't get long silence. The pre-roll keeps the first word, which begins before detection fires.
+2. While `Speaker::is_speaking()` is true, the VAD is **muted**: frames count as silence, so the tutor's reply coming out of the speakers can't start a turn. That covers audio still queued or playing, and a reply still being synthesized (a worker counter, so the gaps between sentences count). M5.3 replaces this mute with barge-in.
+3. `vad://state { speaking: false }` after speech makes the UI call `stop_recording`, and the turn runs exactly like push-to-talk, including `analysis.nudge()`. Then the UI is idle again, so it listens again.
+- "Send now" ends a turn by hand when background noise keeps it from ending on its own.
+- Typing while the mic waits cancels the listen first.
+- If `start_recording` fails, the UI turns hands-free off instead of retrying in a loop.
+- The waiting state (`listening`) doesn't count as busy.
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.
@@ -175,7 +184,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `list_llm_models` | Ollama `/api/tags` | – |
 | `start_session` / `end_session` / `list_sessions` / `get_session_messages` | conversation lifecycle | – |
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
-| `start_recording` / `stop_recording(session_id, channel)` | voice turn (M2+) | `Channel<TurnEvent>` |
+| `start_recording(hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
 | `stop_playback` | interrupt TTS | – |
 | `list_models` / `download_model(id)` / `delete_model(id)` | model manager | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary` | M4 | – |
