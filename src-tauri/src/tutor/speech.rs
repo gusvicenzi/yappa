@@ -127,7 +127,14 @@ async fn speak_worker(
             clip = tts.synthesize(&sentence, &opts) => clip,
         };
         match clip {
-            Ok(clip) if !cancel.is_cancelled() => playback.enqueue(clip),
+            Ok(clip) if !cancel.is_cancelled() => {
+                tracing::debug!(
+                    audio_ms = clip.duration_ms(),
+                    chars = sentence.len(),
+                    "sentence synthesized"
+                );
+                playback.enqueue(clip)
+            }
             Ok(_) => return,
             Err(e) => {
                 // Report once and give up on this reply; the text is still

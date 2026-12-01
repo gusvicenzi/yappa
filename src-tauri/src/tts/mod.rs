@@ -25,6 +25,7 @@ pub struct TtsCapabilities {
 pub struct TtsOptions {
     pub voice: Option<String>,
     /// 1.0 = normal. Ignored unless `capabilities().speed` is true.
+    #[allow(dead_code)] // read by engines with speed control (Kokoro/Piper, later)
     pub speed: f32,
 }
 

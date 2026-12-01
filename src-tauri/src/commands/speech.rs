@@ -44,3 +44,30 @@ pub fn begin_reply(app: &AppHandle, state: &AppState, settings: &Settings) -> Op
         }),
     ))
 }
+
+/// What the voice settings UI needs to know about the active TTS engine.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsInfo {
+    engine: &'static str,
+    /// Show the speed slider only when true.
+    speed: bool,
+    voices: Vec<crate::tts::Voice>,
+    /// Why voices couldn't be listed (e.g. Phonon not pulled yet).
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn get_tts_info(state: tauri::State<'_, AppState>) -> crate::error::AppResult<TtsInfo> {
+    let tts = state.engines().tts;
+    let (voices, error) = match tts.voices().await {
+        Ok(v) => (v, None),
+        Err(e) => (vec![], Some(e.to_string())),
+    };
+    Ok(TtsInfo {
+        engine: tts.id(),
+        speed: tts.capabilities().speed,
+        voices,
+        error,
+    })
+}

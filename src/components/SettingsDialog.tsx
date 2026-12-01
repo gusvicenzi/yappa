@@ -11,6 +11,7 @@ import {
 } from "../lib/ipc";
 import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
 import { SpeechModelPicker } from "./SpeechModelPicker";
+import { VoiceSettings } from "./VoiceSettings";
 
 interface Props {
   settings: Settings;
@@ -80,6 +81,15 @@ export function SettingsDialog({
       onSettingsChange(
         await api.updateSettings({ ...settings, stt: { ...settings.stt, whisperModel } }),
       );
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
+  async function saveTts(tts: Settings["tts"]) {
+    setSaveError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, tts }));
     } catch (e) {
       setSaveError(errorMessage(e));
     }
@@ -175,6 +185,11 @@ export function SettingsDialog({
             selected={settings.stt.whisperModel}
             onSelect={(id) => void saveWhisperModel(id)}
           />
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-sm font-medium">Tutor voice</h3>
+          <VoiceSettings settings={settings} onSave={saveTts} />
         </section>
 
         <section className="grid grid-cols-2 gap-4">

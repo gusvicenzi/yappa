@@ -9,8 +9,6 @@ mod models;
 mod settings;
 mod state;
 mod stt;
-// Voice listing/speed get their callers with the settings UI (M3.6).
-#[allow(dead_code)]
 mod tts;
 mod tutor;
 
@@ -98,6 +96,7 @@ pub fn run() {
             commands::voice::stop_recording,
             commands::voice::cancel_recording,
             commands::voice::stop_playback,
+            commands::speech::get_tts_info,
             commands::chat::send_text_message,
             commands::models::list_models,
             commands::models::download_model,
