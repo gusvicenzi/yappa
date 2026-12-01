@@ -49,7 +49,7 @@ export interface Settings {
   engines: EngineIds;
   llm: { model: string | null; ollamaUrl: string };
   stt: { whisperModel: string };
-  tts: { voice: string | null; speed: number; autoSpeak: boolean };
+  tts: { ollamaModel: string; voice: string | null; speed: number; autoSpeak: boolean };
 }
 
 export interface ModelInfo {
@@ -143,6 +143,21 @@ export interface ModelStatus {
   installed: boolean;
 }
 
+export interface Voice {
+  id: string;
+  name: string;
+}
+
+/** The active TTS engine's options (Rust `TtsInfo`). */
+export interface TtsInfo {
+  engine: string;
+  /** Show the speed slider only when true. */
+  speed: boolean;
+  voices: Voice[];
+  /** Why voices couldn't be listed, e.g. the model isn't pulled yet. */
+  error: string | null;
+}
+
 /** Payload of the global `models://progress` event. */
 export interface DownloadProgress {
   id: string;
@@ -172,6 +187,9 @@ export const api = {
     invoke<Message[]>("get_session_messages", { sessionId }),
 
   getSessionWords: (sessionId: string) => invoke<MessageWord[]>("get_session_words", { sessionId }),
+
+  getTtsInfo: () => invoke<TtsInfo>("get_tts_info"),
+  stopPlayback: () => invoke<void>("stop_playback"),
 
   startRecording: () => invoke<void>("start_recording"),
   cancelRecording: () => invoke<void>("cancel_recording"),
