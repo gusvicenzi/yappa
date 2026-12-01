@@ -479,6 +479,87 @@ mod tests {
         assert!(heard.text.to_lowercase().contains("your country"));
     }
 
+    /// A real spoken reply (Ollama chat + Phonon + speakers), measuring how
+    /// soon the tutor starts talking:
+    /// `cargo test live_spoken_turn -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_spoken_turn() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        use crate::audio::playback::{Playback, PlaybackState};
+        use crate::tts::ollama::{DEFAULT_MODEL, OllamaTts};
+        use crate::tts::{TtsEngine, TtsOptions};
+        use crate::tutor::speech::Speaker;
+
+        let llm_model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let profile = profiles::ensure_default(&pool).await.unwrap();
+        let s = sessions::create(
+            &pool,
+            sessions::NewSession {
+                profile_id: &profile.id,
+                target_lang: "en",
+                llm_provider: "ollama",
+                llm_model: &llm_model,
+            },
+        )
+        .await
+        .unwrap();
+        let llm = crate::llm::ollama::OllamaProvider::new("http://localhost:11434").unwrap();
+        // Warm both models so we measure steady-state latency.
+        text_turn(&pool, &llm, &s.id, "Hi!", None, |_| {})
+            .await
+            .unwrap();
+        let tts = Arc::new(OllamaTts::new("http://localhost:11434", DEFAULT_MODEL).unwrap());
+        tts.synthesize("Warm up.", &TtsOptions::default())
+            .await
+            .unwrap();
+
+        let started = Instant::now();
+        let first_audio = Arc::new(Mutex::new(None::<Duration>));
+        let fa = first_audio.clone();
+        let idle = Arc::new(tokio::sync::Notify::new());
+        let idle2 = idle.clone();
+        let speaker = Speaker::new(Playback::new(Arc::new(move |st| match st {
+            PlaybackState::Playing => {
+                fa.lock().unwrap().get_or_insert(started.elapsed());
+            }
+            PlaybackState::Idle => idle2.notify_one(),
+        })));
+        let turn = speaker.begin_turn(tts, TtsOptions::default(), Arc::new(|e| panic!("{e}")));
+        let first_token = Mutex::new(None::<Duration>);
+        let reply = text_turn(
+            &pool,
+            &llm,
+            &s.id,
+            "I goes to the beach last weekend with my friends.",
+            Some(&turn),
+            |e| {
+                if matches!(e, TurnEvent::TutorDelta { .. }) {
+                    first_token.lock().unwrap().get_or_insert(started.elapsed());
+                }
+            },
+        )
+        .await
+        .unwrap();
+        let text_done = started.elapsed();
+        drop(turn);
+        tokio::time::timeout(Duration::from_secs(60), idle.notified())
+            .await
+            .unwrap();
+        println!("tutor: {}", reply.text);
+        println!(
+            "first token {:?}, first audio {:?}, text done {:?}, speech done {:?}",
+            first_token.lock().unwrap().unwrap(),
+            first_audio.lock().unwrap().unwrap(),
+            text_done,
+            started.elapsed()
+        );
+        assert!(first_audio.lock().unwrap().unwrap() < text_done + Duration::from_secs(2));
+    }
+
     #[test]
     fn history_maps_roles_and_is_capped() {
         let mk = |seq: i64, role: Role| Message {

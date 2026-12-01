@@ -79,7 +79,8 @@ pub struct Word { text: String, start_ms: u32, end_ms: u32, confidence: f32 }
 #[async_trait]
 pub trait TtsEngine: Send + Sync {
     fn id(&self) -> &'static str;
-    fn capabilities(&self) -> TtsCapabilities;            // { speed: bool, voices: Vec<Voice> }
+    fn capabilities(&self) -> TtsCapabilities;            // { speed: bool }
+    async fn voices(&self) -> Result<Vec<Voice>>;         // may hit the network (/api/show)
     async fn synthesize(&self, text: &str, opts: &TtsOptions) -> Result<AudioClip>;
 }
 pub struct AudioClip { samples: Vec<f32>, sample_rate: u32 } // mono
@@ -215,5 +216,5 @@ Refinement rationale:
 | Whisper ggml models | MIT | OK |
 | Silero VAD model | MIT | OK |
 | ONNX Runtime (via `ort`) | MIT | OK. `ort` downloads prebuilt binaries at build time. |
-| Phonon (via Ollama) | **verify** | Not bundled, since Ollama pulls it. Still show its license. |
+| Phonon `phonon` tag (31M English, via Ollama) | Apache-2.0 | Verified via `/api/show`. Not bundled. ⚠️ The `phonon:40m-*` tags are CC BY-NC 4.0 (non-commercial): don't default to them. |
 | Piper / Kokoro via sherpa-onnx | Apache/MIT models, **but phonemization uses espeak-ng (GPL-3)** | ⚠️ **Must be resolved before the Windows TTS milestone.** Options: a non-GPL G2P, a separate GPL process, or a dynamic-link analysis. |

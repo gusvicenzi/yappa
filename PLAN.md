@@ -60,12 +60,12 @@ Facts verified on 2026-12-01:
 
 ## M3 — Voice out
 
-- [ ] **M3.1** 🔎 🙋 Run `ollama pull phonon` (after the app shows Phonon's license). Add `OllamaTts::synthesize` (`POST /v1/audio/speech`, `response_format: "pcm"`, 24 kHz i16 → f32). Also add `capabilities()`, where the voices come from settings plus the 400-error voice list, and `speed: false`.
-- [ ] **M3.2** 🔎 Add `audio::playback`: a dedicated thread owns the `rodio` output and a `Sink`. It supports append clip / stop / clear and emits started/ended events.
-- [ ] **M3.3** Add `tutor::sentences::Splitter` to split the streaming token input into sentences. It handles abbreviations ("Mr.", "e.g."), decimals, "?!", and a max-length fallback. It is driven by `LanguagePack` rules and is unit-tested heavily.
-- [ ] **M3.4** Add the pipelined TTS worker: sentences → bounded mpsc → synthesize in order → append to the Sink. Audio starts after the first sentence. A `CancellationToken` stops everything.
-- [ ] **M3.5** Add the `stop_playback` command and a UI Stop button. Starting a new recording also stops playback.
-- [ ] **M3.6** Settings: TTS voice picker, plus a speed slider that is shown only when `capabilities().speed` is true (hidden for Phonon). Add an "auto-speak replies" toggle.
+- [x] **M3.1** 🔎 🙋 Run `ollama pull phonon` (after the app shows Phonon's license). Add `OllamaTts::synthesize` (`POST /v1/audio/speech`, `response_format: "pcm"`, 24 kHz i16 → f32). Also add `capabilities()`, where the voices come from settings plus the 400-error voice list, and `speed: false`.
+- [x] **M3.2** 🔎 Add `audio::playback`: a dedicated thread owns the `rodio` output and a `Sink`. It supports append clip / stop / clear and emits started/ended events.
+- [x] **M3.3** Add `tutor::sentences::Splitter` to split the streaming token input into sentences. It handles abbreviations ("Mr.", "e.g."), decimals, "?!", and a max-length fallback. It is driven by `LanguagePack` rules and is unit-tested heavily.
+- [x] **M3.4** Add the pipelined TTS worker: sentences → bounded mpsc → synthesize in order → append to the Sink. Audio starts after the first sentence. A `CancellationToken` stops everything.
+- [x] **M3.5** Add the `stop_playback` command and a UI Stop button. Starting a new recording also stops playback.
+- [x] **M3.6** Settings: TTS voice picker, plus a speed slider that is shown only when `capabilities().speed` is true (hidden for Phonon). Add an "auto-speak replies" toggle.
 
 **Try it:** a full spoken loop. Speak, the tutor starts talking before its text finishes streaming, and Stop interrupts it right away.
 

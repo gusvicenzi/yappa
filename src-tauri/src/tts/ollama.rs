@@ -84,6 +84,11 @@ fn parse_voices(show: &serde_json::Value) -> Vec<Voice> {
                 .as_str()
                 .or_else(|| v.get("name").and_then(|n| n.as_str()))
                 .or_else(|| v.get("id").and_then(|n| n.as_str()))?;
+            // "default" is what omitting the voice gives; the UI already
+            // offers that as "Default".
+            if id.eq_ignore_ascii_case("default") {
+                return None;
+            }
             Some(Voice {
                 id: id.to_string(),
                 name: titlecase(id),
@@ -209,7 +214,7 @@ mod tests {
 
     #[test]
     fn parses_voice_lists_in_either_shape() {
-        let strings = serde_json::json!({ "voices": ["zoey", "Easton"] });
+        let strings = serde_json::json!({ "voices": ["zoey", "default", "Easton"] });
         let objects = serde_json::json!({ "voices": [{ "name": "freya" }] });
         assert_eq!(
             parse_voices(&strings),
