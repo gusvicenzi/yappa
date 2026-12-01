@@ -52,3 +52,19 @@ strip = true
 
 [dev-dependencies]
 hound = "3.5.1"
+
+# Dev builds: optimize the audio/ML dependencies even in debug mode.
+# Unoptimized whisper.cpp and FFT code are many times slower, which makes
+# `yarn tauri dev` feel nothing like the real app. Our own crate stays at
+# opt-level 0 so incremental rebuilds remain fast.
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
+
+[profile.dev.package.rubato]
+opt-level = 3
+
+[profile.dev.package.realfft]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
