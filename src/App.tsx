@@ -1,11 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
+import { CorrectionsPanel } from "./components/CorrectionsPanel";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import {
   api,
   errorMessage,
+  type Message,
   type Profile,
   type Session,
   type SessionListItem,
@@ -170,7 +172,7 @@ function Welcome({
 
 /** Read-only transcript of a finished conversation. */
 function EndedSession({ sessionId, onNew }: { sessionId: string; onNew: () => void }) {
-  const [messages, setMessages] = useState<{ id: string; role: string; text: string }[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   useEffect(() => {
     api
       .getSessionMessages(sessionId)
@@ -179,30 +181,33 @@ function EndedSession({ sessionId, onNew }: { sessionId: string; onNew: () => vo
   }, [sessionId]);
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-2xl flex-col gap-3">
-          {messages.map((m) => (
-            <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : ""}`}>
-              <div
-                className={`max-w-[80%] rounded-2xl px-4 py-2 text-[15px] whitespace-pre-wrap ${
-                  m.role === "user"
-                    ? "bg-indigo-600/80 text-white"
-                    : "border border-slate-200 bg-white"
-                }`}
-              >
-                {m.text}
+    <div className="flex h-full">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        <div className="flex-1 overflow-y-auto px-6 py-6">
+          <div className="mx-auto flex max-w-2xl flex-col gap-3">
+            {messages.map((m) => (
+              <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : ""}`}>
+                <div
+                  className={`max-w-[80%] rounded-2xl px-4 py-2 text-[15px] whitespace-pre-wrap ${
+                    m.role === "user"
+                      ? "bg-indigo-600/80 text-white"
+                      : "border border-slate-200 bg-white"
+                  }`}
+                >
+                  {m.text}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
+        </div>
+        <div className="border-t border-slate-200 bg-white px-6 py-4 text-center text-sm text-slate-600">
+          This conversation has ended.{" "}
+          <button type="button" onClick={onNew} className="text-indigo-600 hover:underline">
+            Start a new one
+          </button>
         </div>
       </div>
-      <div className="border-t border-slate-200 bg-white px-6 py-4 text-center text-sm text-slate-600">
-        This conversation has ended.{" "}
-        <button type="button" onClick={onNew} className="text-indigo-600 hover:underline">
-          Start a new one
-        </button>
-      </div>
+      <CorrectionsPanel sessionId={sessionId} messages={messages} />
     </div>
   );
 }

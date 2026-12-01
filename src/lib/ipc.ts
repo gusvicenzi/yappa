@@ -170,6 +170,20 @@ export interface DownloadProgress {
   total: number;
 }
 
+/** Rust `db::analysis::CorrectionRow`. */
+export interface Correction {
+  id: string;
+  messageId: string;
+  kind: "grammar" | "vocabulary" | "naturalness" | "pronunciation";
+  original: string;
+  suggestion: string;
+  explanation: string;
+  /** 1 = minor, 2 = clear error, 3 = meaning unclear. */
+  severity: number;
+  patternKey: string | null;
+  createdAt: string;
+}
+
 /** Payload of the global `analysis://ready` event (Rust `AnalysisReady`). */
 export interface AnalysisReady {
   messageId: string;
@@ -199,6 +213,8 @@ export const api = {
     invoke<Message[]>("get_session_messages", { sessionId }),
 
   getSessionWords: (sessionId: string) => invoke<MessageWord[]>("get_session_words", { sessionId }),
+  getSessionCorrections: (sessionId: string) =>
+    invoke<Correction[]>("get_session_corrections", { sessionId }),
 
   getTtsInfo: () => invoke<TtsInfo>("get_tts_info"),
   stopPlayback: () => invoke<void>("stop_playback"),

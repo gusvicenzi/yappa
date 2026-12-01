@@ -111,6 +111,7 @@ pub fn run() {
             commands::sessions::list_sessions,
             commands::sessions::get_session_messages,
             commands::sessions::get_session_words,
+            commands::analysis::get_session_corrections,
             commands::voice::start_recording,
             commands::voice::stop_recording,
             commands::voice::cancel_recording,

@@ -4,6 +4,7 @@
 //! resolved value of `invoke()` and `Err(AppError)` as the rejected
 //! `{ kind, message }` object.
 
+pub mod analysis;
 pub mod app;
 pub mod chat;
 pub mod llm;

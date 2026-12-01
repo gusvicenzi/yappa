@@ -269,7 +269,6 @@ pub async fn known_patterns(
 }
 
 /// A saved correction, for the corrections panel (M4.6).
-#[allow(dead_code)] // read by the corrections panel (M4.6)
 #[derive(Debug, Clone, PartialEq, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionRow {
@@ -284,8 +283,28 @@ pub struct CorrectionRow {
     pub created_at: String,
 }
 
+/// All corrections in a session: by message, then in the order the model
+/// gave them. Feeds the corrections panel.
+pub async fn corrections_for_session(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> AppResult<Vec<CorrectionRow>> {
+    let rows = sqlx::query_as::<_, CorrectionRow>(
+        "SELECT c.id, c.message_id, c.kind, c.original, c.suggestion, c.explanation, \
+           c.severity, p.key AS pattern_key, c.created_at \
+         FROM corrections c \
+         JOIN messages m ON m.id = c.message_id \
+         LEFT JOIN error_patterns p ON p.id = c.pattern_id \
+         WHERE m.session_id = ? ORDER BY m.seq, c.rowid",
+    )
+    .bind(session_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 /// Corrections of one message, in the order the model gave them.
-#[allow(dead_code)] // read by the corrections panel (M4.6)
+#[cfg(test)]
 pub async fn corrections_for_message(
     pool: &SqlitePool,
     message_id: &str,
@@ -592,6 +611,42 @@ mod tests {
             say("I bought car yesterday", one).await,
             "active",
             "mistake is back"
+        );
+    }
+
+    #[tokio::test]
+    async fn corrections_for_session_in_message_order() {
+        let (pool, s) = sessions::tests::setup().await;
+        let m1 = user_message(&pool, &s, "one").await;
+        let m2 = user_message(&pool, &s, "two").await;
+        // Analyzed out of order: the list still follows the conversation.
+        let mut second = sample();
+        second.corrections.truncate(1);
+        save(&pool, &m2, &second, &PatternRule::default())
+            .await
+            .unwrap();
+        save(&pool, &m1, &sample(), &PatternRule::default())
+            .await
+            .unwrap();
+
+        let rows = corrections_for_session(&pool, &s.id).await.unwrap();
+        let ids: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| (r.message_id.as_str(), r.original.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (m1.as_str(), "she don't"),
+                (m1.as_str(), "I am agree"),
+                (m2.as_str(), "she don't")
+            ]
+        );
+        assert!(
+            corrections_for_session(&pool, "other")
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 

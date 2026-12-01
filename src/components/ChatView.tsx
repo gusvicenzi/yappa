@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, errorMessage, type Message, type TurnEvent } from "../lib/ipc";
+import { CorrectionsPanel } from "./CorrectionsPanel";
 import { PushToTalk } from "./PushToTalk";
 
 interface Props {
@@ -178,79 +179,82 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
   }
 
   return (
-    <section className="flex h-full min-w-0 flex-1 flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
-        <h2 className="text-sm font-medium text-slate-700">Conversation</h2>
-        <div className="flex items-center gap-3">
-          {speaking && (
+    <div className="flex h-full min-w-0 flex-1">
+      <section className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
+          <h2 className="text-sm font-medium text-slate-700">Conversation</h2>
+          <div className="flex items-center gap-3">
+            {speaking && (
+              <button
+                type="button"
+                onClick={stopSpeaking}
+                className="flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1 text-xs font-medium text-white hover:bg-slate-700"
+              >
+                <span aria-hidden className="h-2 w-2 rounded-sm bg-white" />
+                Stop speaking
+              </button>
+            )}
+            <span className="font-mono text-xs text-slate-500">{model}</span>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-6 py-6">
+          <div className="mx-auto flex max-w-2xl flex-col gap-3">
+            {messages.length === 0 && !busy && (
+              <p className="py-12 text-center text-slate-500">
+                Say hello! Hold the talk button (or Space) and speak, or type below.
+              </p>
+            )}
+            {messages.map((m) => (
+              <Bubble key={m.id} role={m.role} text={m.text} words={words[m.id]} />
+            ))}
+            {phase === "recording" && <StatusBubble mine text="Listening…" />}
+            {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}
+            {streaming !== null && (
+              <Bubble role="tutor" text={streaming} pending={streaming.length === 0} />
+            )}
+            <div ref={bottomRef} />
+          </div>
+        </div>
+
+        {notice && <p className="mx-6 mb-2 text-center text-sm text-slate-600">{notice}</p>}
+        {error && (
+          <p className="mx-6 mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+
+        <form onSubmit={send} className="border-t border-slate-200 bg-white px-6 py-4">
+          <div className="mx-auto flex max-w-2xl items-end gap-2">
+            <PushToTalk
+              disabled={busy}
+              recording={phase === "recording"}
+              onStart={() => void startRecording()}
+              onStop={() => void stopRecording()}
+              onCancel={(reason) => void cancelRecording(reason)}
+            />
+            <textarea
+              ref={inputRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKeyDown}
+              rows={2}
+              maxLength={2000}
+              placeholder="…or type in English (Enter to send)"
+              className="min-h-[44px] flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            />
             <button
-              type="button"
-              onClick={stopSpeaking}
-              className="flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1 text-xs font-medium text-white hover:bg-slate-700"
+              type="submit"
+              disabled={busy || draft.trim().length === 0}
+              className="h-11 rounded-md bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
-              <span aria-hidden className="h-2 w-2 rounded-sm bg-white" />
-              Stop speaking
+              Send
             </button>
-          )}
-          <span className="font-mono text-xs text-slate-500">{model}</span>
-        </div>
-      </header>
-
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-2xl flex-col gap-3">
-          {messages.length === 0 && !busy && (
-            <p className="py-12 text-center text-slate-500">
-              Say hello! Hold the talk button (or Space) and speak, or type below.
-            </p>
-          )}
-          {messages.map((m) => (
-            <Bubble key={m.id} role={m.role} text={m.text} words={words[m.id]} />
-          ))}
-          {phase === "recording" && <StatusBubble mine text="Listening…" />}
-          {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}
-          {streaming !== null && (
-            <Bubble role="tutor" text={streaming} pending={streaming.length === 0} />
-          )}
-          <div ref={bottomRef} />
-        </div>
-      </div>
-
-      {notice && <p className="mx-6 mb-2 text-center text-sm text-slate-600">{notice}</p>}
-      {error && (
-        <p className="mx-6 mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {error}
-        </p>
-      )}
-
-      <form onSubmit={send} className="border-t border-slate-200 bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-2xl items-end gap-2">
-          <PushToTalk
-            disabled={busy}
-            recording={phase === "recording"}
-            onStart={() => void startRecording()}
-            onStop={() => void stopRecording()}
-            onCancel={(reason) => void cancelRecording(reason)}
-          />
-          <textarea
-            ref={inputRef}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={onKeyDown}
-            rows={2}
-            maxLength={2000}
-            placeholder="…or type in English (Enter to send)"
-            className="min-h-[44px] flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={busy || draft.trim().length === 0}
-            className="h-11 rounded-md bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            Send
-          </button>
-        </div>
-      </form>
-    </section>
+          </div>
+        </form>
+      </section>
+      <CorrectionsPanel sessionId={sessionId} messages={messages} />
+    </div>
   );
 }
 

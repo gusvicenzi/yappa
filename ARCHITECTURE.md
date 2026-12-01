@@ -162,7 +162,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `start_recording` / `stop_recording(session_id, channel)` | voice turn (M2+) | `Channel<TurnEvent>` |
 | `stop_playback` | interrupt TTS | – |
 | `list_models` / `download_model(id)` / `delete_model(id)` | model manager | event `models://progress` |
-| `get_message_analysis(message_id)` / `get_progress_summary` | M4 | – |
+| `get_session_corrections(session_id)` / `get_progress_summary` | M4 | – |
 | `run_hardware_check` | M5 presets | – |
 
 `TurnEvent` is a tagged enum: `Transcript{…}`, `TutorDelta{text}`, `TutorSentence{idx,text}`, `PlaybackStarted`, `PlaybackEnded`, `TurnDone{message_ids, latency_ms}`, `Error{…}`. It is serialized with `#[serde(tag = "type")]`, so on the TS side it is a discriminated union. TS types are hand-written in `src/lib/ipc.ts` for now (we could move to `specta` later).
