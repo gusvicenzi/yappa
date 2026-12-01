@@ -5,6 +5,7 @@
 mod audio;
 mod commands;
 mod db;
+mod engines;
 mod error;
 mod llm;
 mod models;
