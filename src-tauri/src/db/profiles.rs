@@ -59,6 +59,17 @@ pub async fn ensure_default(pool: &SqlitePool) -> AppResult<Profile> {
     Ok(profile)
 }
 
+pub async fn get(pool: &SqlitePool, id: &str) -> AppResult<Profile> {
+    sqlx::query_as::<_, Profile>(
+        "SELECT id, display_name, native_lang, target_lang, cefr_level, created_at \
+         FROM learner_profile WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("profile {id}")))
+}
+
 pub const CEFR_LEVELS: [&str; 6] = ["A1", "A2", "B1", "B2", "C1", "C2"];
 
 /// Update the learner-editable fields.

@@ -5,6 +5,7 @@
 //! `{ kind, message }` object.
 
 pub mod app;
+pub mod chat;
 pub mod llm;
 pub mod profile;
 pub mod sessions;

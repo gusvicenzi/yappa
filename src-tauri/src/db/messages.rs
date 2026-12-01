@@ -35,7 +35,6 @@ pub struct Message {
     pub created_at: String,
 }
 
-#[allow(dead_code)] // first used by the text turn (M1.5)
 /// Fields for a new message; `seq`, `id` and `created_at` are assigned on insert.
 #[derive(Debug, Clone)]
 pub struct NewMessage<'a> {
@@ -48,7 +47,6 @@ pub struct NewMessage<'a> {
     pub latency_ms: Option<i64>,
 }
 
-#[allow(dead_code)] // first used by the text turn (M1.5)
 impl<'a> NewMessage<'a> {
     /// A typed (non-voice) message.
     pub fn text(session_id: &'a str, role: Role, text: &'a str) -> Self {
@@ -64,7 +62,6 @@ impl<'a> NewMessage<'a> {
     }
 }
 
-#[allow(dead_code)] // first used by the text turn (M1.5)
 /// Insert a message with the next `seq` in its session. Computing `seq`
 /// inside the same INSERT keeps it atomic; the UNIQUE(session_id, seq)
 /// constraint guards against races.

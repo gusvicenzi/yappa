@@ -3,8 +3,6 @@ mod commands;
 mod db;
 mod engines;
 mod error;
-// Chat APIs get their first caller in M1.5 (text turn); remove then.
-#[allow(dead_code)]
 mod llm;
 mod models;
 mod settings;
@@ -15,8 +13,6 @@ mod state;
 mod stt;
 #[allow(dead_code)]
 mod tts;
-// First caller in M1.5 (text turn); remove then.
-#[allow(dead_code)]
 mod tutor;
 
 use tauri::Manager;
@@ -76,6 +72,7 @@ pub fn run() {
             commands::sessions::end_session,
             commands::sessions::list_sessions,
             commands::sessions::get_session_messages,
+            commands::chat::send_text_message,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

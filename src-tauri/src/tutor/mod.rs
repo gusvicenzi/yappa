@@ -2,4 +2,5 @@
 //! correction analysis. Independent of Tauri so it can be unit-tested.
 
 pub mod language;
+pub mod orchestrator;
 pub mod prompt;
