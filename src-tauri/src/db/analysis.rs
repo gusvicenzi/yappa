@@ -13,6 +13,7 @@ use crate::db::{new_id, now};
 use crate::error::{AppError, AppResult};
 use crate::tutor::analysis::{Analysis, KnownPattern};
 use crate::tutor::language;
+use crate::tutor::patterns::{PatternRule, PatternStatus};
 
 /// Learner patterns passed to the analysis prompt (see `prompt.rs`).
 const KNOWN_PATTERNS_LIMIT: i64 = 40;
@@ -23,6 +24,9 @@ struct MessageContext {
     profile_id: String,
     target_lang: String,
     analysis_status: AnalysisStatus,
+    /// The message's own time, used as the pattern's first/last seen, so
+    /// a late analysis (e.g. after a restart) doesn't skew the counts.
+    created_at: String,
 }
 
 /// Everything needed to analyze one user message.
@@ -69,14 +73,19 @@ pub async fn load_input(pool: &SqlitePool, message_id: &str) -> AppResult<Analys
 ///   the topic (starts at 1).
 /// - `vocabulary.times_used` +1 per message using the lemma; `times_misused`
 ///   +1 if it was misused there.
-pub async fn save(pool: &SqlitePool, message_id: &str, analysis: &Analysis) -> AppResult<bool> {
+pub async fn save(
+    pool: &SqlitePool,
+    message_id: &str,
+    analysis: &Analysis,
+    rule: &PatternRule,
+) -> AppResult<bool> {
     // Rust note: `begin()` returns a transaction that rolls back when dropped
     // unless `commit()` is called, so any `?` early return undoes the writes
     // (like a try/finally that calls ROLLBACK).
     let mut tx = pool.begin().await?;
 
     let ctx = sqlx::query_as::<_, MessageContext>(
-        "SELECT m.session_id, s.profile_id, s.target_lang, m.analysis_status \
+        "SELECT m.session_id, s.profile_id, s.target_lang, m.analysis_status, m.created_at \
          FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?",
     )
     .bind(message_id)
@@ -108,8 +117,8 @@ pub async fn save(pool: &SqlitePool, message_id: &str, analysis: &Analysis) -> A
         .bind(&ctx.target_lang)
         .bind(&c.pattern_key)
         .bind(description)
-        .bind(&now)
-        .bind(&now)
+        .bind(&ctx.created_at)
+        .bind(&ctx.created_at)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -182,8 +191,59 @@ pub async fn save(pool: &SqlitePool, message_id: &str, analysis: &Analysis) -> A
         .execute(&mut *tx)
         .await?;
 
+    // This message is one more clean turn for every pattern it didn't show.
+    refresh_pattern_statuses(&mut tx, &ctx.profile_id, &ctx.target_lang, rule).await?;
+
     tx.commit().await?;
     Ok(true)
+}
+
+#[derive(FromRow)]
+struct PatternProgress {
+    id: String,
+    key: String,
+    status: PatternStatus,
+    clean_turns: i64,
+}
+
+/// Recompute `error_patterns.status` for one learner and language with
+/// `rule`. A clean turn is an analyzed user message after the pattern's
+/// `last_seen` with at least `rule.min_words` words (words counted by
+/// spaces, which is close enough for this purpose).
+async fn refresh_pattern_statuses(
+    tx: &mut sqlx::SqliteConnection,
+    profile_id: &str,
+    target_lang: &str,
+    rule: &PatternRule,
+) -> AppResult<()> {
+    let rows = sqlx::query_as::<_, PatternProgress>(
+        "SELECT p.id, p.key, p.status, \
+           (SELECT COUNT(*) FROM messages m JOIN sessions s ON s.id = m.session_id \
+              WHERE s.profile_id = p.profile_id AND s.target_lang = p.target_lang \
+                AND m.role = 'user' AND m.analysis_status = 'done' \
+                AND m.created_at > p.last_seen \
+                AND length(trim(m.text)) - length(replace(trim(m.text), ' ', '')) + 1 >= ? \
+           ) AS clean_turns \
+         FROM error_patterns p WHERE p.profile_id = ? AND p.target_lang = ?",
+    )
+    .bind(i64::from(rule.min_words))
+    .bind(profile_id)
+    .bind(target_lang)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for p in rows {
+        let status = rule.status_for(u32::try_from(p.clean_turns).unwrap_or(u32::MAX));
+        if status != p.status {
+            tracing::debug!(key = %p.key, from = ?p.status, to = ?status, clean_turns = p.clean_turns, "pattern status changed");
+            sqlx::query("UPDATE error_patterns SET status = ? WHERE id = ?")
+                .bind(status)
+                .bind(&p.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// The learner's patterns for the analysis prompt, most frequent first.
@@ -313,7 +373,11 @@ mod tests {
         let (pool, s) = sessions::tests::setup().await;
         let m = user_message(&pool, &s, "she don't like the movie, I am agree").await;
 
-        assert!(save(&pool, &m, &sample()).await.unwrap());
+        assert!(
+            save(&pool, &m, &sample(), &PatternRule::default())
+                .await
+                .unwrap()
+        );
 
         let rows = corrections_for_message(&pool, &m).await.unwrap();
         assert_eq!(rows.len(), 2);
@@ -358,8 +422,16 @@ mod tests {
     async fn second_save_of_same_message_is_a_no_op() {
         let (pool, s) = sessions::tests::setup().await;
         let m = user_message(&pool, &s, "x").await;
-        assert!(save(&pool, &m, &sample()).await.unwrap());
-        assert!(!save(&pool, &m, &sample()).await.unwrap());
+        assert!(
+            save(&pool, &m, &sample(), &PatternRule::default())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !save(&pool, &m, &sample(), &PatternRule::default())
+                .await
+                .unwrap()
+        );
         assert_eq!(corrections_for_message(&pool, &m).await.unwrap().len(), 2);
         assert!(patterns(&pool).await.iter().all(|p| p.occurrences == 1));
     }
@@ -369,7 +441,9 @@ mod tests {
         let (pool, s) = sessions::tests::setup().await;
         let m1 = user_message(&pool, &s, "one").await;
         let m2 = user_message(&pool, &s, "two").await;
-        save(&pool, &m1, &sample()).await.unwrap();
+        save(&pool, &m1, &sample(), &PatternRule::default())
+            .await
+            .unwrap();
 
         // Pretend the pattern had been mastered; a new occurrence reactivates it.
         sqlx::query("UPDATE error_patterns SET status = 'mastered'")
@@ -379,7 +453,9 @@ mod tests {
         let mut second = sample();
         second.corrections[1].pattern_description = "a different wording".into();
         second.vocabulary = vec![vocab("movie", true)];
-        save(&pool, &m2, &second).await.unwrap();
+        save(&pool, &m2, &second, &PatternRule::default())
+            .await
+            .unwrap();
 
         let p = patterns(&pool).await;
         assert_eq!(
@@ -417,7 +493,11 @@ mod tests {
     async fn empty_analysis_still_marks_done() {
         let (pool, s) = sessions::tests::setup().await;
         let m = user_message(&pool, &s, "All good.").await;
-        assert!(save(&pool, &m, &Analysis::default()).await.unwrap());
+        assert!(
+            save(&pool, &m, &Analysis::default(), &PatternRule::default())
+                .await
+                .unwrap()
+        );
         let msgs = messages::list(&pool, &s.id).await.unwrap();
         assert_eq!(msgs[0].analysis_status, AnalysisStatus::Done);
     }
@@ -430,7 +510,11 @@ mod tests {
         // Violates CHECK (severity BETWEEN 1 AND 3) on the second correction,
         // after the first correction and both patterns were written.
         bad.corrections[1].severity = 9;
-        assert!(save(&pool, &m, &bad).await.is_err());
+        assert!(
+            save(&pool, &m, &bad, &PatternRule::default())
+                .await
+                .is_err()
+        );
 
         assert!(patterns(&pool).await.is_empty());
         assert!(corrections_for_message(&pool, &m).await.unwrap().is_empty());
@@ -461,9 +545,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_follows_clean_turns() {
+        let (pool, s) = sessions::tests::setup().await;
+        let rule = PatternRule {
+            improving_after: 2,
+            mastered_after: 3,
+            min_words: 3,
+        };
+        let one = Analysis {
+            corrections: vec![correction("x", "articles", "")],
+            ..Analysis::default()
+        };
+        // Each message is analyzed right after it's said, like in the app.
+        // The short sleep keeps `created_at` strictly increasing.
+        let say = |text: &'static str, analysis: Analysis| {
+            let pool = pool.clone();
+            let s = s.clone();
+            let rule = rule.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+                let m = user_message(&pool, &s, text).await;
+                save(&pool, &m, &analysis, &rule).await.unwrap();
+                patterns(&pool).await.remove(0).status
+            }
+        };
+
+        assert_eq!(say("I saw a cat today", one.clone()).await, "active");
+        assert_eq!(
+            say("ok", Analysis::default()).await,
+            "active",
+            "too short to count"
+        );
+        assert_eq!(
+            say("we went to the park", Analysis::default()).await,
+            "active"
+        );
+        assert_eq!(
+            say("it was really sunny", Analysis::default()).await,
+            "improving"
+        );
+        assert_eq!(
+            say("then we had some lunch", Analysis::default()).await,
+            "mastered"
+        );
+        assert_eq!(
+            say("I bought car yesterday", one).await,
+            "active",
+            "mistake is back"
+        );
+    }
+
+    #[tokio::test]
     async fn unknown_message_is_not_found() {
         let (pool, _) = sessions::tests::setup().await;
-        let err = save(&pool, "nope", &sample()).await.unwrap_err();
+        let err = save(&pool, "nope", &sample(), &PatternRule::default())
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), "not_found");
     }
 
@@ -476,10 +613,12 @@ mod tests {
                 corrections: vec![correction("x", "articles", "")],
                 ..Analysis::default()
             };
-            save(&pool, &m, &a).await.unwrap();
+            save(&pool, &m, &a, &PatternRule::default()).await.unwrap();
         }
         let m = user_message(&pool, &s, "c").await;
-        save(&pool, &m, &sample()).await.unwrap();
+        save(&pool, &m, &sample(), &PatternRule::default())
+            .await
+            .unwrap();
 
         let known = known_patterns(&pool, &s.profile_id, "en").await.unwrap();
         let keys: Vec<&str> = known.iter().map(|k| k.key.as_str()).collect();

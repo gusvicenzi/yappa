@@ -11,6 +11,7 @@ use sqlx::SqlitePool;
 use crate::db;
 use crate::engines::EngineIds;
 use crate::error::AppResult;
+use crate::tutor::patterns::PatternRule;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,6 +20,8 @@ pub struct Settings {
     pub llm: LlmSettings,
     pub stt: SttSettings,
     pub tts: TtsSettings,
+    /// When a recurring mistake counts as improving/mastered (no UI yet).
+    pub patterns: PatternRule,
 }
 
 impl Default for EngineIds {
@@ -100,6 +103,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "llm" => serde_json::from_str(&json).map(|v| s.llm = v),
             "stt" => serde_json::from_str(&json).map(|v| s.stt = v),
             "tts" => serde_json::from_str(&json).map(|v| s.tts = v),
+            "patterns" => serde_json::from_str(&json).map(|v| s.patterns = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -139,6 +143,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("llm", serde_json::to_string(&s.llm)?),
         ("stt", serde_json::to_string(&s.stt)?),
         ("tts", serde_json::to_string(&s.tts)?),
+        ("patterns", serde_json::to_string(&s.patterns)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;

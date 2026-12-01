@@ -22,6 +22,7 @@ use crate::db::messages::{self, AnalysisStatus};
 use crate::db::profiles;
 use crate::error::AppResult;
 use crate::llm::LlmProvider;
+use crate::settings;
 use crate::tutor::analysis;
 use crate::tutor::prompt::ANALYSIS_PROMPT_VERSION;
 
@@ -55,7 +56,8 @@ pub async fn analyze_message(
         &input.text,
     )?;
     let result = analysis::analyze(llm, req, &input.text).await?;
-    repo::save(db, message_id, &result).await?;
+    let rule = settings::load(db).await?.patterns;
+    repo::save(db, message_id, &result, &rule).await?;
     tracing::debug!(
         message_id,
         corrections = result.corrections.len(),

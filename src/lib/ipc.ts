@@ -50,6 +50,8 @@ export interface Settings {
   llm: { model: string | null; ollamaUrl: string };
   stt: { whisperModel: string };
   tts: { ollamaModel: string; voice: string | null; speed: number; autoSpeak: boolean };
+  /** Rust `PatternRule`: clean turns before a pattern is improving/mastered. */
+  patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
 }
 
 export interface ModelInfo {

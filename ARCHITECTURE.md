@@ -134,6 +134,8 @@ UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels th
 - `session_topics.relevance` is the number of messages in the session that touched the topic.
 - `vocabulary.times_used` goes up by 1 per message, and `times_misused` goes up when the word was misused.
 
+**Pattern status (M4.5, `tutor/patterns.rs`).** A pattern's status is computed from its *clean turns*: analyzed learner messages after its `last_seen` that have at least `minWords` words. With the defaults, 8 clean turns makes it `improving` and 25 makes it `mastered`. A new occurrence resets it to `active`. The thresholds live in the `patterns` settings section (`PatternRule`), which has no UI yet. Statuses are recomputed inside `save`'s transaction. `first_seen`/`last_seen` use the message's own `created_at`, not the analysis time.
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.

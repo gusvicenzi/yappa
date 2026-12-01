@@ -5,6 +5,7 @@ pub mod analysis;
 pub mod analysis_worker;
 pub mod language;
 pub mod orchestrator;
+pub mod patterns;
 pub mod prompt;
 pub mod sanitize;
 pub mod sentences;
