@@ -97,6 +97,7 @@ pub fn run() {
             commands::voice::cancel_recording,
             commands::voice::stop_playback,
             commands::speech::get_tts_info,
+            commands::speech::preview_voice,
             commands::chat::send_text_message,
             commands::models::list_models,
             commands::models::download_model,

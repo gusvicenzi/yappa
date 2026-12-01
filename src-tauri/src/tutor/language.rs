@@ -12,6 +12,8 @@ pub struct LanguagePack {
     /// Lowercase words that end with a `.` without ending the sentence
     /// (used by the sentence splitter that feeds TTS).
     pub abbreviations: &'static [&'static str],
+    /// Spoken by the voice preview (Settings → Tutor voice ▶).
+    pub voice_sample: &'static str,
 }
 
 pub const ENGLISH: LanguagePack = LanguagePack {
@@ -22,6 +24,7 @@ pub const ENGLISH: LanguagePack = LanguagePack {
         "approx", "vol", "fig", "inc", "ltd", "co", "jan", "feb", "mar", "apr", "jun", "jul",
         "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m", "u.s", "u.k",
     ],
+    voice_sample: "Hi! I'm your English tutor. What would you like to talk about today?",
 };
 
 /// Target languages Yappa supports today.

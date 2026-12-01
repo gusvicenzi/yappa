@@ -190,6 +190,8 @@ export const api = {
 
   getTtsInfo: () => invoke<TtsInfo>("get_tts_info"),
   stopPlayback: () => invoke<void>("stop_playback"),
+  /** Say a sample sentence in `voice` (null = engine default). */
+  previewVoice: (voice: string | null) => invoke<void>("preview_voice", { voice }),
 
   startRecording: () => invoke<void>("start_recording"),
   cancelRecording: () => invoke<void>("cancel_recording"),

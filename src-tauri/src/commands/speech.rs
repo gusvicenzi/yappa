@@ -5,10 +5,13 @@ use std::sync::Arc;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::db::profiles;
+use crate::error::{AppError, AppResult};
 use crate::settings::Settings;
 use crate::state::AppState;
 use crate::tts::TtsOptions;
-use crate::tutor::speech::SpeechTurn;
+use crate::tutor::language;
+use crate::tutor::speech::{ErrorCallback, SentenceSink, SpeechTurn};
 
 /// Payload of the global `tts://error` event.
 #[derive(Clone, Serialize)]
@@ -30,19 +33,47 @@ pub fn begin_reply(app: &AppHandle, state: &AppState, settings: &Settings) -> Op
             1.0
         },
     };
+    Some(state.speaker.begin_turn(tts, opts, emit_errors(app)))
+}
+
+/// Report speech failures to the UI as the global `tts://error` event.
+fn emit_errors(app: &AppHandle) -> ErrorCallback {
     let app = app.clone();
-    Some(state.speaker.begin_turn(
-        tts,
-        opts,
-        Arc::new(move |e| {
-            let _ = app.emit(
-                "tts://error",
-                TtsError {
-                    message: e.to_string(),
-                },
-            );
-        }),
-    ))
+    Arc::new(move |e| {
+        let _ = app.emit(
+            "tts://error",
+            TtsError {
+                message: e.to_string(),
+            },
+        );
+    })
+}
+
+/// Say a short sample sentence in `voice` (`None` = engine default), so the
+/// learner can hear a voice before picking it. Stops anything playing.
+#[tauri::command]
+pub async fn preview_voice(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    voice: Option<String>,
+) -> AppResult<()> {
+    let profile = profiles::ensure_default(&state.db).await?;
+    let pack = language::pack(&profile.target_lang).ok_or_else(|| {
+        AppError::Invalid(format!("unsupported language: {}", profile.target_lang))
+    })?;
+    let settings = crate::settings::load(&state.db).await?;
+    let tts = state.engines().tts;
+    // Same speed rule as real replies, so the preview sounds like them.
+    let speed = if tts.capabilities().speed {
+        settings.tts.speed
+    } else {
+        1.0
+    };
+    let opts = TtsOptions { voice, speed };
+    let turn = state.speaker.begin_turn(tts, opts, emit_errors(&app));
+    turn.say(pack.voice_sample);
+    // Dropping `turn` here only closes the queue; the sample still plays.
+    Ok(())
 }
 
 /// What the voice settings UI needs to know about the active TTS engine.
