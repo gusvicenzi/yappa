@@ -202,7 +202,126 @@ pub fn schema() -> Value {
     })
 }
 
-/// Parse and validate raw model output for `user_text`.
+/// Words the speech recognizer was less sure about than this are treated
+/// as possibly misheard: shown to the model as `[word?]`, and never quoted
+/// by a saved correction.
+pub const UNCERTAIN_BELOW: f32 = 0.5;
+
+/// What the learner said. Spoken messages carry Whisper's per-word
+/// confidence, so a misheard word ("range" heard as "rain") isn't blamed on
+/// the learner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LearnerText {
+    text: String,
+    /// Recognized words with an "uncertain" flag; empty for typed text.
+    words: Vec<(String, bool)>,
+    /// Normalized tokens with the same flag, for matching quotes.
+    tokens: Vec<(String, bool)>,
+}
+
+impl LearnerText {
+    pub fn typed(text: &str) -> Self {
+        let tokens = normalize_text(text)
+            .split(' ')
+            .filter(|t| !t.is_empty())
+            .map(|t| (t.to_string(), false))
+            .collect();
+        Self {
+            text: text.trim().to_string(),
+            words: Vec::new(),
+            tokens,
+        }
+    }
+
+    /// `words` are `(text, confidence)` in order, as Whisper returned them.
+    /// Without words this is the same as `typed`.
+    pub fn spoken<'a>(text: &str, words: impl IntoIterator<Item = (&'a str, f32)>) -> Self {
+        let words: Vec<(String, bool)> = words
+            .into_iter()
+            .map(|(w, confidence)| (w.trim().to_string(), confidence < UNCERTAIN_BELOW))
+            .filter(|(w, _)| !w.is_empty())
+            .collect();
+        if words.is_empty() {
+            return Self::typed(text);
+        }
+        // One word can hold several tokens ("well-known" → "well known").
+        let tokens = words
+            .iter()
+            .flat_map(|(w, uncertain)| {
+                normalize_text(w)
+                    .split(' ')
+                    .filter(|t| !t.is_empty())
+                    .map(|t| (t.to_string(), *uncertain))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        Self {
+            text: text.trim().to_string(),
+            words,
+            tokens,
+        }
+    }
+
+    pub fn has_uncertain_words(&self) -> bool {
+        self.words.iter().any(|(_, uncertain)| *uncertain)
+    }
+
+    /// The text for the prompt, with uncertain words written as `[word?]`
+    /// (trailing punctuation stays outside: `[rain?],`).
+    pub fn marked(&self) -> String {
+        if !self.has_uncertain_words() {
+            return self.text.clone();
+        }
+        self.words
+            .iter()
+            .map(|(w, uncertain)| {
+                if !uncertain {
+                    return w.clone();
+                }
+                let core = w.trim_end_matches(|c: char| c.is_ascii_punctuation());
+                let tail = &w[core.len()..];
+                if core.is_empty() {
+                    w.clone()
+                } else {
+                    format!("[{core}?]{tail}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// True if `text` (e.g. a topic name, which paraphrases rather than
+    /// quotes) uses a word the learner only said uncertainly.
+    fn leans_on_misheard(&self, text: &str) -> bool {
+        normalize_text(text).split(' ').any(|word| {
+            let mut heard = self.tokens.iter().filter(|(t, _)| t == word);
+            let mut heard_any = false;
+            let clear = heard.any(|(_, uncertain)| {
+                heard_any = true;
+                !uncertain
+            });
+            heard_any && !clear
+        })
+    }
+
+    /// True if `phrase` occurs as whole words somewhere in the message
+    /// without touching an uncertain word. Case and punctuation are ignored.
+    fn said_clearly(&self, phrase: &str) -> bool {
+        let phrase = normalize_text(phrase);
+        let phrase: Vec<&str> = phrase.split(' ').filter(|t| !t.is_empty()).collect();
+        if phrase.is_empty() || phrase.len() > self.tokens.len() {
+            return false;
+        }
+        self.tokens.windows(phrase.len()).any(|window| {
+            window
+                .iter()
+                .zip(&phrase)
+                .all(|((token, uncertain), p)| !uncertain && token == p)
+        })
+    }
+}
+
+/// Parse and validate raw model output for what the learner said.
 ///
 /// Hard errors (the caller retries): shape/enum mismatch, empty fields,
 /// severity out of range, unusable pattern key. Soft fixes (silently
@@ -210,13 +329,12 @@ pub fn schema() -> Value {
 /// dropping vocabulary whose `word` the learner never said, and
 /// dropping corrections that change nothing or quote words the learner never
 /// said (a hallucinated quote can't be shown against the message).
-pub fn parse(value: Value, user_text: &str) -> Result<Analysis, String> {
+pub fn parse(value: Value, learner: &LearnerText) -> Result<Analysis, String> {
     let raw: Analysis = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    validate(raw, user_text)
+    validate(raw, learner)
 }
 
-fn validate(raw: Analysis, user_text: &str) -> Result<Analysis, String> {
-    let said = normalize_text(user_text);
+fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
     let mut corrections: Vec<Correction> = Vec::new();
     for (i, c) in raw.corrections.into_iter().enumerate() {
         let original = c.original.trim();
@@ -248,7 +366,9 @@ fn validate(raw: Analysis, user_text: &str) -> Result<Analysis, String> {
         }
 
         let norm_original = normalize_text(original);
-        if norm_original == normalize_text(suggestion) || !said.contains(&norm_original) {
+        // Drop no-op fixes, and quotes the learner didn't say or that rest on
+        // a possibly misheard word.
+        if norm_original == normalize_text(suggestion) || !learner.said_clearly(original) {
             continue;
         }
         if corrections
@@ -272,7 +392,10 @@ fn validate(raw: Analysis, user_text: &str) -> Result<Analysis, String> {
     let mut topics: Vec<Topic> = Vec::new();
     for t in raw.topics {
         let name = truncate(&t.name.trim().to_lowercase(), MAX_NAME_CHARS);
-        if !name.is_empty() && !topics.iter().any(|k| k.name == name) {
+        if !name.is_empty()
+            && !learner.leans_on_misheard(&name)
+            && !topics.iter().any(|k| k.name == name)
+        {
             topics.push(Topic {
                 name,
                 category: t.category,
@@ -284,12 +407,9 @@ fn validate(raw: Analysis, user_text: &str) -> Result<Analysis, String> {
     let mut vocabulary: Vec<VocabItem> = Vec::new();
     for v in raw.vocabulary {
         let lemma = truncate(&v.lemma.trim().to_lowercase(), MAX_NAME_CHARS);
-        let word = normalize_text(&v.word);
-        // Pad with spaces so "go" matches the word "go", not "going".
-        if lemma.is_empty()
-            || word.is_empty()
-            || !format!(" {said} ").contains(&format!(" {word} "))
-        {
+        // Whole words only ("go" doesn't match "going"), never a possibly
+        // misheard one.
+        if lemma.is_empty() || !learner.said_clearly(&v.word) {
             continue;
         }
         match vocabulary.iter_mut().find(|k| k.lemma == lemma) {
@@ -326,7 +446,7 @@ pub fn analysis_request(
     model: &str,
     learner_patterns: &[KnownPattern],
     tutor_context: Option<&str>,
-    learner_text: &str,
+    learner: &LearnerText,
 ) -> AppResult<ChatRequest> {
     let system = prompt::analysis_system_prompt(profile, learner_patterns)?;
     let mut user = String::new();
@@ -335,7 +455,7 @@ pub fn analysis_request(
             "The tutor had just said (context only, do not analyze): \"{tutor}\"\n"
         ));
     }
-    user.push_str(&format!("Learner: \"{}\"", learner_text.trim()));
+    user.push_str(&format!("Learner: \"{}\"", learner.marked()));
     Ok(ChatRequest {
         model: model.to_string(),
         messages: vec![
@@ -361,7 +481,7 @@ pub fn analysis_request(
 pub async fn analyze(
     llm: &dyn LlmProvider,
     mut req: ChatRequest,
-    user_text: &str,
+    learner: &LearnerText,
 ) -> AppResult<Analysis> {
     let schema = schema();
     let mut last_error = String::new();
@@ -369,7 +489,7 @@ pub async fn analyze(
         match llm.chat_json(req.clone(), schema.clone()).await {
             Ok(value) => {
                 let reply = value.to_string();
-                match parse(value, user_text) {
+                match parse(value, learner) {
                     Ok(analysis) => return Ok(analysis),
                     Err(e) => {
                         tracing::warn!(attempt, error = %e, "invalid analysis output");
@@ -459,6 +579,93 @@ mod tests {
 
     const SAID: &str = "Yesterday she don't like the movie, so I am agree with her.";
 
+    fn said() -> LearnerText {
+        LearnerText::typed(SAID)
+    }
+
+    /// The real case from a test session: "range" heard as "rain" (0.44).
+    fn misheard() -> LearnerText {
+        let words = [
+            ("I", 0.63),
+            ("like", 0.99),
+            ("to", 0.99),
+            ("go", 0.97),
+            ("to", 0.94),
+            ("the", 0.94),
+            ("rain,", 0.44),
+            ("to", 0.44),
+            ("shoot", 0.98),
+            ("something.", 0.98),
+        ];
+        LearnerText::spoken("I like to go to the rain, to shoot something.", words)
+    }
+
+    #[test]
+    fn marks_uncertain_words_for_the_prompt() {
+        let l = misheard();
+        assert!(l.has_uncertain_words());
+        assert_eq!(
+            l.marked(),
+            "I like to go to the [rain?], [to?] shoot something."
+        );
+        assert_eq!(l.text, "I like to go to the rain, to shoot something.");
+
+        let clear = LearnerText::spoken("Hi there.", [("Hi", 0.9), ("there.", 0.8)]);
+        assert_eq!(clear.marked(), "Hi there.");
+        assert_eq!(
+            LearnerText::spoken("typed", []),
+            LearnerText::typed("typed")
+        );
+    }
+
+    #[test]
+    fn drops_corrections_and_vocabulary_on_misheard_words() {
+        let v = json!({
+            "corrections": [
+                // Both from the real session: each touches a 0.44 word.
+                correction("to the rain", "to run", "word_choice"),
+                correction("to shoot something", "to take a photo", "word_choice"),
+                // The model copied the marker: still recognized and dropped.
+                correction("the [rain?]", "the range", "word_choice"),
+                // Clearly heard words are still corrected.
+                correction("I like to go", "I love going", "naturalness"),
+            ],
+            "vocabulary": [
+                { "word": "rain", "lemma": "rain", "misused": true },
+                { "word": "shoot", "lemma": "shoot", "misused": false }
+            ]
+        });
+        let a = parse(v, &misheard()).unwrap();
+        let originals: Vec<&str> = a.corrections.iter().map(|c| c.original.as_str()).collect();
+        assert_eq!(originals, ["I like to go"]);
+        let lemmas: Vec<&str> = a.vocabulary.iter().map(|v| v.lemma.as_str()).collect();
+        assert_eq!(lemmas, ["shoot"]);
+    }
+
+    #[test]
+    fn drops_topics_built_on_misheard_words() {
+        let v = json!({ "topics": [
+            { "name": "going to the rain", "category": "hobbies" },
+            { "name": "photography", "category": "hobbies" },
+            // "to" was uncertain once but also heard clearly: kept.
+            { "name": "go to shoot", "category": "hobbies" }
+        ]});
+        let names: Vec<String> = parse(v, &misheard())
+            .unwrap()
+            .topics
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, ["photography", "go to shoot"]);
+    }
+
+    #[test]
+    fn a_clear_repeat_of_an_uncertain_word_still_counts() {
+        // "to" is uncertain once (0.44) but clear elsewhere.
+        let v = json!({ "corrections": [correction("go to the", "go to a", "articles")] });
+        assert_eq!(parse(v, &misheard()).unwrap().corrections.len(), 1);
+    }
+
     fn correction(original: &str, suggestion: &str, key: &str) -> Value {
         json!({
             "kind": "grammar",
@@ -497,7 +704,7 @@ mod tests {
                 "she didn't like",
                 "Past Simple-Negative",
             )]),
-            SAID,
+            &said(),
         )
         .unwrap();
         assert_eq!(a.corrections.len(), 1);
@@ -510,38 +717,38 @@ mod tests {
 
     #[test]
     fn missing_arrays_mean_empty() {
-        assert_eq!(parse(json!({}), SAID).unwrap(), Analysis::default());
+        assert_eq!(parse(json!({}), &said()).unwrap(), Analysis::default());
     }
 
     #[test]
     fn rejects_bad_shape_enum_and_fields() {
         let mut bad_kind = correction("she don't", "she didn't", "k");
         bad_kind["kind"] = json!("spelling");
-        assert!(parse(output(vec![bad_kind]), SAID).is_err());
+        assert!(parse(output(vec![bad_kind]), &said()).is_err());
 
         let mut bad_sev = correction("she don't", "she didn't", "k");
         bad_sev["severity"] = json!(5);
         assert!(
-            parse(output(vec![bad_sev]), SAID)
+            parse(output(vec![bad_sev]), &said())
                 .unwrap_err()
                 .contains("severity")
         );
 
         let empty = correction("she don't", "  ", "k");
         assert!(
-            parse(output(vec![empty]), SAID)
+            parse(output(vec![empty]), &said())
                 .unwrap_err()
                 .contains("suggestion")
         );
 
         let bad_key = correction("she don't", "she didn't", "  -- ");
         assert!(
-            parse(output(vec![bad_key]), SAID)
+            parse(output(vec![bad_key]), &said())
                 .unwrap_err()
                 .contains("pattern_key")
         );
 
-        assert!(parse(json!({ "corrections": "none" }), SAID).is_err());
+        assert!(parse(json!({ "corrections": "none" }), &said()).is_err());
     }
 
     #[test]
@@ -556,7 +763,7 @@ mod tests {
                 // Duplicate of the first.
                 correction("i am agree", "I agree", "be_agree"),
             ]),
-            SAID,
+            &said(),
         )
         .unwrap();
         let originals: Vec<&str> = a.corrections.iter().map(|c| c.original.as_str()).collect();
@@ -574,7 +781,7 @@ mod tests {
             .map(|i| json!({ "word": format!("word{i}"), "lemma": format!("word{i}"), "misused": false }))
             .collect();
         let v = json!({ "corrections": [c], "vocabulary": many });
-        let a = parse(v, &text).unwrap();
+        let a = parse(v, &LearnerText::typed(&text)).unwrap();
         assert_eq!(
             a.corrections[0].explanation.chars().count(),
             MAX_EXPLANATION_CHARS
@@ -588,7 +795,7 @@ mod tests {
             { "word": "agree", "lemma": "agree", "misused": false },
             { "word": "Agree", "lemma": "Agree ", "misused": true }
         ]});
-        let a = parse(v, SAID).unwrap();
+        let a = parse(v, &said()).unwrap();
         assert_eq!(
             a.vocabulary,
             [VocabItem {
@@ -607,7 +814,7 @@ mod tests {
             { "lemma": "agree", "misused": false },
             { "word": "Movie", "lemma": "movie", "misused": false }
         ]});
-        let a = parse(v, SAID).unwrap();
+        let a = parse(v, &said()).unwrap();
         let lemmas: Vec<&str> = a.vocabulary.iter().map(|v| v.lemma.as_str()).collect();
         assert_eq!(
             lemmas,
@@ -634,7 +841,7 @@ mod tests {
             "m",
             &[],
             Some(" What did you do? "),
-            " I goed home. ",
+            &LearnerText::typed(" I goed home. "),
         )
         .unwrap();
         assert_eq!(req.model, "m");
@@ -646,7 +853,14 @@ mod tests {
             "The tutor had just said (context only, do not analyze): \"What did you do?\"\nLearner: \"I goed home.\""
         );
 
-        let req = analysis_request(&profile("B1"), "m", &[], Some("  "), "Hi").unwrap();
+        let req = analysis_request(
+            &profile("B1"),
+            "m",
+            &[],
+            Some("  "),
+            &LearnerText::typed("Hi"),
+        )
+        .unwrap();
         assert_eq!(req.messages[1].content, "Learner: \"Hi\"");
     }
 
@@ -714,7 +928,7 @@ mod tests {
             Ok(output(vec![bad])),
             Ok(output(vec![correction("she don't", "she didn't", "k")])),
         ]);
-        let a = analyze(&llm, request(), SAID).await.unwrap();
+        let a = analyze(&llm, request(), &said()).await.unwrap();
         assert_eq!(a.corrections.len(), 1);
 
         let reqs = llm.requests.lock().unwrap();
@@ -728,7 +942,7 @@ mod tests {
     #[tokio::test]
     async fn gives_up_after_two_invalid_outputs() {
         let llm = ScriptedLlm::new(vec![Err(not_json()), Err(not_json())]);
-        let err = analyze(&llm, request(), SAID).await.unwrap_err();
+        let err = analyze(&llm, request(), &said()).await.unwrap_err();
         assert_eq!(err.kind(), "engine");
         assert!(err.to_string().contains("twice"), "{err}");
     }
@@ -739,7 +953,7 @@ mod tests {
             engine: "ollama".into(),
             message: "not running".into(),
         })]);
-        assert!(analyze(&llm, request(), SAID).await.is_err());
+        assert!(analyze(&llm, request(), &said()).await.is_err());
         assert_eq!(llm.requests.lock().unwrap().len(), 1);
     }
 
@@ -780,8 +994,15 @@ mod tests {
         ];
         let mut false_positives = 0;
         for (tutor, text, expect) in samples {
-            let req = analysis_request(&profile("B1"), &model, &known, Some(tutor), text).unwrap();
-            let a = analyze(&p, req, text).await.unwrap();
+            let req = analysis_request(
+                &profile("B1"),
+                &model,
+                &known,
+                Some(tutor),
+                &LearnerText::typed(text),
+            )
+            .unwrap();
+            let a = analyze(&p, req, &LearnerText::typed(text)).await.unwrap();
             println!("\n=== {text}\n{a:#?}");
             if expect {
                 assert!(!a.corrections.is_empty(), "missed mistakes in: {text}");
@@ -790,5 +1011,31 @@ mod tests {
             }
         }
         assert_eq!(false_positives, 0, "flagged a correct sentence");
+    }
+
+    /// The real misheard sentence through local Ollama; prints the raw output
+    /// (before validation) and what survives it.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_misheard -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_misheard() {
+        use crate::llm::ollama::OllamaProvider;
+        let p = OllamaProvider::new("http://localhost:11434").unwrap();
+        let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let learner = misheard();
+        let req = analysis_request(
+            &profile("B1"),
+            &model,
+            &[],
+            Some("What do you like to do in your free time?"),
+            &learner,
+        )
+        .unwrap();
+        println!("user message: {}", req.messages[1].content);
+        let raw = p.chat_json(req, schema()).await.unwrap();
+        println!("raw: {raw:#}");
+        let a = parse(raw, &learner).unwrap();
+        println!("kept: {:#?}", a.corrections);
+        assert!(a.corrections.iter().all(|c| !c.original.contains("rain")));
     }
 }

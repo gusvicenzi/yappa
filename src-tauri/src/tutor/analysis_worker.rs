@@ -47,15 +47,21 @@ pub async fn analyze_message(
     // Analyze in the session's language, even if the profile changed since.
     profile.target_lang = input.target_lang.clone();
     let known = repo::known_patterns(db, &input.profile_id, &input.target_lang).await?;
+    // Spoken messages carry word confidence, so misheard words are spared.
+    let words = messages::words_for_message(db, message_id).await?;
+    let learner = analysis::LearnerText::spoken(
+        &input.text,
+        words.iter().map(|w| (w.word.as_str(), w.confidence as f32)),
+    );
 
     let req = analysis::analysis_request(
         &profile,
         &input.llm_model,
         &known,
         input.tutor_context.as_deref(),
-        &input.text,
+        &learner,
     )?;
-    let result = analysis::analyze(llm, req, &input.text).await?;
+    let result = analysis::analyze(llm, req, &learner).await?;
     let rule = settings::load(db).await?.patterns;
     repo::save(db, message_id, &result, &rule).await?;
     tracing::debug!(

@@ -177,6 +177,18 @@ pub async fn add_words(pool: &SqlitePool, message_id: &str, words: &[Word]) -> A
     Ok(())
 }
 
+/// The STT words of one message, in order (empty for typed messages).
+pub async fn words_for_message(pool: &SqlitePool, message_id: &str) -> AppResult<Vec<MessageWord>> {
+    let rows = sqlx::query_as::<_, MessageWord>(
+        "SELECT message_id, idx, word, start_ms, end_ms, confidence \
+         FROM message_words WHERE message_id = ? ORDER BY idx",
+    )
+    .bind(message_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 /// All words of all spoken messages in a session, in order.
 pub async fn words_for_session(pool: &SqlitePool, session_id: &str) -> AppResult<Vec<MessageWord>> {
     let rows = sqlx::query_as::<_, MessageWord>(

@@ -123,6 +123,12 @@ UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels th
 - Hard errors (shape or enum mismatch, empty fields, severity out of range, an unusable key) trigger **one retry**, with the error fed back to the model.
 - Soft fixes are applied silently: trimming, length and count caps, snake_case keys, lowercase lemmas, and de-duplication. Corrections that change nothing or quote words the learner never said are dropped, and so are vocabulary items whose `word` isn't in the message.
 
+**Misheard words.** A word Whisper recognized with confidence < 0.5 (`UNCERTAIN_BELOW`) may be a mishearing, not a learner mistake (for example, "range" heard as "rain"). Spoken messages are therefore analyzed as a `LearnerText` carrying per-word confidence, and these words are handled at two layers:
+- The prompt shows them as `[word?]` and tells the model never to correct them.
+- Validation drops any correction or vocabulary item whose quote only matches where an uncertain word sits, and any topic whose name uses a word that was only heard uncertainly.
+
+Typed text has no confidence data, so it is unaffected.
+
 **Analysis prompt (`prompts/analysis_v1.md`).**
 - The prompt gets a list of known pattern keys: the learner's own `error_patterns` first, then the `LanguagePack::common_patterns` starter keys. This is how the model reuses keys, so that the same mistake groups together across sessions.
 - It also gets a worked example from `LanguagePack::analysis_example`, CEFR-specific guidance on explanations and focus, and the tutor's previous message as context only.
