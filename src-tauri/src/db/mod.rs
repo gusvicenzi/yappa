@@ -11,6 +11,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::error::AppResult;
 
+pub mod profiles;
+
 pub const DB_FILE_NAME: &str = "yappa.db";
 
 /// `sqlx::migrate!()` reads `src-tauri/migrations/` at compile time and embeds

@@ -14,7 +14,9 @@ use crate::stt::{SttEngine, stub::StubStt};
 use crate::tts::{TtsEngine, stub::StubTts};
 
 /// Which implementation to use for each engine kind (stored in settings).
+/// `Default` lives in `settings.rs`, next to the other setting defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EngineIds {
     pub llm: String,
     pub stt: String,

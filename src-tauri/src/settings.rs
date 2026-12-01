@@ -1,0 +1,170 @@
+//! Typed app settings, stored in the `settings` table as one JSON row per
+//! section (`key = "llm"`, `value_json = {...}`).
+//!
+//! Every struct uses `#[serde(default)]`: a missing field (e.g. one added in a
+//! later version) is filled from `Default` instead of failing to load, similar
+//! to `{ ...defaults, ...stored }` in TS.
+
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+
+use crate::db;
+use crate::engines::EngineIds;
+use crate::error::AppResult;
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub engines: EngineIds,
+    pub llm: LlmSettings,
+    pub stt: SttSettings,
+    pub tts: TtsSettings,
+}
+
+impl Default for EngineIds {
+    fn default() -> Self {
+        // Stubs until the real engines land (M1: ollama, M2: whisper, M3: ollama TTS).
+        Self {
+            llm: "stub".into(),
+            stt: "stub".into(),
+            tts: "stub".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LlmSettings {
+    /// Chosen in the model picker (M1). `None` until the user picks one.
+    pub model: Option<String>,
+    pub ollama_url: String,
+}
+
+impl Default for LlmSettings {
+    fn default() -> Self {
+        Self {
+            model: None,
+            ollama_url: "http://localhost:11434".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SttSettings {
+    /// Whisper model id from the model catalog (M2).
+    pub whisper_model: String,
+}
+
+impl Default for SttSettings {
+    fn default() -> Self {
+        Self {
+            whisper_model: "base.en".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TtsSettings {
+    pub voice: Option<String>,
+    /// Only applied when the engine reports `capabilities().speed`.
+    pub speed: f32,
+    pub auto_speak: bool,
+}
+
+impl Default for TtsSettings {
+    fn default() -> Self {
+        Self {
+            voice: None,
+            speed: 1.0,
+            auto_speak: true,
+        }
+    }
+}
+
+/// Load settings. Missing rows use defaults; an unreadable row is logged and
+/// replaced by defaults so a bad value can never brick the app.
+pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value_json FROM settings")
+        .fetch_all(pool)
+        .await?;
+
+    let mut s = Settings::default();
+    for (key, json) in rows {
+        let result = match key.as_str() {
+            "engines" => serde_json::from_str(&json).map(|v| s.engines = v),
+            "llm" => serde_json::from_str(&json).map(|v| s.llm = v),
+            "stt" => serde_json::from_str(&json).map(|v| s.stt = v),
+            "tts" => serde_json::from_str(&json).map(|v| s.tts = v),
+            _ => Ok(()), // unknown key from a newer/older version: ignore
+        };
+        if let Err(e) = result {
+            tracing::warn!(%key, error = %e, "ignoring unreadable settings row");
+        }
+    }
+    Ok(s)
+}
+
+/// Save all sections in one transaction (all-or-nothing).
+pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
+    let sections = [
+        ("engines", serde_json::to_string(&s.engines)?),
+        ("llm", serde_json::to_string(&s.llm)?),
+        ("stt", serde_json::to_string(&s.stt)?),
+        ("tts", serde_json::to_string(&s.tts)?),
+    ];
+    let now = db::now();
+    let mut tx = pool.begin().await?;
+    for (key, json) in sections {
+        sqlx::query(
+            "INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?) \
+             ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, \
+             updated_at = excluded.updated_at",
+        )
+        .bind(key)
+        .bind(json)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn empty_db_gives_defaults() {
+        let pool = db::connect_in_memory().await.unwrap();
+        assert_eq!(load(&pool).await.unwrap(), Settings::default());
+    }
+
+    #[tokio::test]
+    async fn save_then_load_roundtrips() {
+        let pool = db::connect_in_memory().await.unwrap();
+        let mut s = Settings::default();
+        s.llm.model = Some("ornith:9b".into());
+        s.tts.auto_speak = false;
+        save(&pool, &s).await.unwrap();
+        save(&pool, &s).await.unwrap(); // upsert, not duplicate
+        assert_eq!(load(&pool).await.unwrap(), s);
+    }
+
+    #[tokio::test]
+    async fn partial_and_bad_rows_fall_back_to_defaults() {
+        let pool = db::connect_in_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO settings VALUES ('llm', '{\"model\":\"x\"}', ''), ('tts', 'not json', '')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let s = load(&pool).await.unwrap();
+        assert_eq!(s.llm.model.as_deref(), Some("x"));
+        assert_eq!(s.llm.ollama_url, LlmSettings::default().ollama_url);
+        assert_eq!(s.tts, TtsSettings::default());
+    }
+}

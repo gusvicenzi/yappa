@@ -9,6 +9,7 @@ mod engines;
 mod error;
 mod llm;
 mod models;
+mod settings;
 mod state;
 mod stt;
 mod tts;
@@ -16,6 +17,8 @@ mod tutor;
 
 use tauri::Manager;
 
+use crate::engines::Engines;
+use crate::error::AppResult;
 use crate::state::AppState;
 
 fn init_logging() {
@@ -26,28 +29,43 @@ fn init_logging() {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
+/// Open the DB, load settings, seed the default profile and build engines.
+async fn init_state(app: &tauri::AppHandle) -> AppResult<AppState> {
+    let data_dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&data_dir)?;
+    let db_path = data_dir.join(db::DB_FILE_NAME);
+    tracing::info!(db = %db_path.display(), "starting Yappa");
+
+    let db = db::connect(&db_path).await?;
+    db::profiles::ensure_default(&db).await?;
+    let settings = settings::load(&db).await?;
+    let engines = Engines::build(&settings.engines).or_else(|e| {
+        // A stored engine id we no longer know shouldn't stop the app.
+        tracing::warn!(error = %e, "falling back to default engines");
+        Engines::build(&Default::default())
+    })?;
+    tracing::info!(engines = ?engines.ids(), "engines ready");
+
+    Ok(AppState::new(data_dir, db_path, db, engines))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_logging();
 
     tauri::Builder::default()
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
-            let db_path = data_dir.join(db::DB_FILE_NAME);
-            tracing::info!(db = %db_path.display(), "starting Yappa");
-
             // `setup` is synchronous, so we block once at startup to open the
             // DB and run migrations before any command can use it.
-            let db = tauri::async_runtime::block_on(db::connect(&db_path))?;
-
-            app.manage(AppState {
-                data_dir,
-                db_path,
-                db,
-            });
+            let state = tauri::async_runtime::block_on(init_state(app.handle()))?;
+            app.manage(state);
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            commands::app::get_app_info,
+            commands::settings::get_settings,
+            commands::settings::update_settings,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
