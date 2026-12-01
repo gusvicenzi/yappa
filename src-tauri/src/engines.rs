@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::llm::{LlmProvider, ollama::OllamaProvider, stub::StubLlm};
 use crate::settings::Settings;
 use crate::stt::{SttEngine, stub::StubStt, whisper::WhisperStt};
-use crate::tts::{TtsEngine, stub::StubTts};
+use crate::tts::{TtsEngine, ollama::OllamaTts, stub::StubTts};
 
 /// Which implementation to use for each engine kind (stored in settings).
 /// `Default` lives in `settings.rs`, next to the other setting defaults.
@@ -39,7 +39,7 @@ impl Engines {
         Ok(Self {
             llm: build_llm(&ids.llm, settings)?,
             stt: build_stt(&ids.stt, settings, data_dir)?,
-            tts: build_tts(&ids.tts)?,
+            tts: build_tts(&ids.tts, settings)?,
         })
     }
 
@@ -52,7 +52,6 @@ impl Engines {
     }
 }
 
-// Real engines are added to these `match`es as they land (ollama TTS in M3).
 fn build_llm(id: &str, settings: &Settings) -> AppResult<Arc<dyn LlmProvider>> {
     match id {
         "ollama" => Ok(Arc::new(OllamaProvider::new(&settings.llm.ollama_url)?)),
@@ -72,8 +71,12 @@ fn build_stt(id: &str, settings: &Settings, data_dir: &Path) -> AppResult<Arc<dy
     }
 }
 
-fn build_tts(id: &str) -> AppResult<Arc<dyn TtsEngine>> {
+fn build_tts(id: &str, settings: &Settings) -> AppResult<Arc<dyn TtsEngine>> {
     match id {
+        "ollama" => Ok(Arc::new(OllamaTts::new(
+            &settings.llm.ollama_url,
+            &settings.tts.ollama_model,
+        )?)),
         "stub" => Ok(Arc::new(StubTts)),
         other => Err(unknown("TTS engine", other)),
     }

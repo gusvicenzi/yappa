@@ -67,6 +67,9 @@ impl Default for SttSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TtsSettings {
+    /// Ollama speech model (Phonon). Only the default `phonon` tag
+    /// (31M English, Apache-2.0) is used: the 40M tags are non-commercial.
+    pub ollama_model: String,
     pub voice: Option<String>,
     /// Only applied when the engine reports `capabilities().speed`.
     pub speed: f32,
@@ -76,6 +79,7 @@ pub struct TtsSettings {
 impl Default for TtsSettings {
     fn default() -> Self {
         Self {
+            ollama_model: crate::tts::ollama::DEFAULT_MODEL.into(),
             voice: None,
             speed: 1.0,
             auto_speak: true,

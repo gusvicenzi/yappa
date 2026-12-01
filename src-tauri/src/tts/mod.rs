@@ -1,5 +1,6 @@
 //! Text-to-speech engines behind the `TtsEngine` trait.
 
+pub mod ollama;
 pub mod stub;
 
 use async_trait::async_trait;
@@ -7,7 +8,7 @@ use serde::Serialize;
 
 use crate::error::AppResult;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Voice {
     pub id: String,
     pub name: String,
@@ -18,7 +19,6 @@ pub struct Voice {
 #[derive(Debug, Clone, Serialize)]
 pub struct TtsCapabilities {
     pub speed: bool,
-    pub voices: Vec<Voice>,
 }
 
 #[derive(Debug, Clone)]
@@ -54,5 +54,7 @@ impl AudioClip {
 pub trait TtsEngine: Send + Sync {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> TtsCapabilities;
+    /// Voices the engine offers right now (may need a network call).
+    async fn voices(&self) -> AppResult<Vec<Voice>>;
     async fn synthesize(&self, text: &str, opts: &TtsOptions) -> AppResult<AudioClip>;
 }

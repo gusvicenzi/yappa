@@ -16,13 +16,14 @@ impl TtsEngine for StubTts {
     }
 
     fn capabilities(&self) -> TtsCapabilities {
-        TtsCapabilities {
-            speed: false,
-            voices: vec![Voice {
-                id: "silent".into(),
-                name: "Silent".into(),
-            }],
-        }
+        TtsCapabilities { speed: false }
+    }
+
+    async fn voices(&self) -> AppResult<Vec<Voice>> {
+        Ok(vec![Voice {
+            id: "silent".into(),
+            name: "Silent".into(),
+        }])
     }
 
     async fn synthesize(&self, text: &str, _opts: &TtsOptions) -> AppResult<AudioClip> {
