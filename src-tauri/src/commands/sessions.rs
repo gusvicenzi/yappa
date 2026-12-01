@@ -1,6 +1,6 @@
 use tauri::State;
 
-use crate::db::messages::{self, Message};
+use crate::db::messages::{self, Message, MessageWord};
 use crate::db::profiles;
 use crate::db::sessions::{self, NewSession, Session, SessionListItem};
 use crate::error::{AppError, AppResult};
@@ -46,4 +46,13 @@ pub async fn get_session_messages(
 ) -> AppResult<Vec<Message>> {
     sessions::get(&state.db, &session_id).await?; // 404 for unknown ids
     messages::list(&state.db, &session_id).await
+}
+
+/// STT words for every spoken message in a session (for confidence display).
+#[tauri::command]
+pub async fn get_session_words(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<Vec<MessageWord>> {
+    messages::words_for_session(&state.db, &session_id).await
 }

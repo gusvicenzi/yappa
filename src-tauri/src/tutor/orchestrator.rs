@@ -1,6 +1,7 @@
-//! Runs one conversation turn: save the learner's message, stream the
-//! tutor's reply, save it. Knows nothing about Tauri; events go out through
-//! a plain callback so this can be unit-tested with the stub LLM.
+//! Runs one conversation turn: save the learner's message (typed, or
+//! transcribed from speech), stream the tutor's reply, save it. Knows
+//! nothing about Tauri; events go out through a plain callback so this can
+//! be unit-tested with the stub engines.
 
 use std::time::Instant;
 
@@ -8,10 +9,14 @@ use futures::StreamExt;
 use serde::Serialize;
 use sqlx::SqlitePool;
 
+use crate::audio::capture::Captured;
+use crate::audio::resample::{WHISPER_SAMPLE_RATE, resample_mono};
 use crate::db::messages::{self, Message, NewMessage, Role};
-use crate::db::{profiles, sessions};
+use crate::db::profiles;
+use crate::db::sessions::{self, Session};
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
+use crate::stt::{SttEngine, Word};
 use crate::tutor::{prompt, sanitize};
 
 /// Longest learner message we accept (characters).
@@ -32,8 +37,12 @@ const TEMPERATURE: f32 = 0.7;
     rename_all_fields = "camelCase"
 )]
 pub enum TurnEvent {
-    /// The learner's message was saved.
-    UserMessage { message: Message },
+    /// Recording stopped; speech is being transcribed.
+    Transcribing,
+    /// The recording had no recognizable speech; the turn ends here.
+    NothingHeard,
+    /// The learner's message was saved. `words` is empty for typed text.
+    UserMessage { message: Message, words: Vec<Word> },
     /// A chunk of the tutor's reply.
     TutorDelta { text: String },
     /// The full tutor reply was saved.
@@ -60,19 +69,79 @@ pub async fn text_turn(
             "message is too long (max {MAX_USER_TEXT} characters)"
         )));
     }
+    let session = open_session(db, session_id).await?;
 
+    let user_msg = messages::append(db, NewMessage::text(session_id, Role::User, text)).await?;
+    emit(TurnEvent::UserMessage {
+        message: user_msg,
+        words: vec![],
+    });
+    stream_reply(db, llm, &session, &emit).await
+}
+
+/// Run a spoken turn from a finished recording. Returns `None` when no
+/// speech was recognized (nothing is saved in that case).
+pub async fn voice_turn(
+    db: &SqlitePool,
+    llm: &dyn LlmProvider,
+    stt: &dyn SttEngine,
+    session_id: &str,
+    audio: Captured,
+    emit: impl Fn(TurnEvent),
+) -> AppResult<Option<Message>> {
+    let session = open_session(db, session_id).await?;
+    emit(TurnEvent::Transcribing);
+
+    let started = Instant::now();
+    let pcm = resample_mono(&audio.samples, audio.sample_rate, WHISPER_SAMPLE_RATE)?;
+    let transcript = stt.transcribe(pcm, &session.target_lang).await?;
+    let stt_ms = started.elapsed().as_millis() as i64;
+    tracing::debug!(audio_ms = audio.duration_ms(), stt_ms, "speech transcribed");
+
+    let text = transcript.text.trim();
+    if text.is_empty() {
+        emit(TurnEvent::NothingHeard);
+        return Ok(None);
+    }
+
+    // For a spoken user message, `latency_ms` is the transcription time.
+    let user_msg = messages::append(
+        db,
+        NewMessage {
+            stt_engine: Some(stt.id()),
+            stt_avg_confidence: Some(transcript.avg_confidence as f64),
+            latency_ms: Some(stt_ms),
+            ..NewMessage::text(session_id, Role::User, text)
+        },
+    )
+    .await?;
+    messages::add_words(db, &user_msg.id, &transcript.words).await?;
+    emit(TurnEvent::UserMessage {
+        message: user_msg,
+        words: transcript.words,
+    });
+
+    stream_reply(db, llm, &session, &emit).await.map(Some)
+}
+
+async fn open_session(db: &SqlitePool, session_id: &str) -> AppResult<Session> {
     let session = sessions::get(db, session_id).await?;
     if session.ended_at.is_some() {
         return Err(AppError::Invalid("this session has ended".into()));
     }
+    Ok(session)
+}
+
+/// Send the conversation so far to the LLM, stream the reply to `emit`,
+/// and save it.
+async fn stream_reply(
+    db: &SqlitePool,
+    llm: &dyn LlmProvider,
+    session: &Session,
+    emit: &impl Fn(TurnEvent),
+) -> AppResult<Message> {
     let profile = profiles::get(db, &session.profile_id).await?;
-
-    let user_msg = messages::append(db, NewMessage::text(session_id, Role::User, text)).await?;
-    emit(TurnEvent::UserMessage {
-        message: user_msg.clone(),
-    });
-
-    let history = messages::list(db, session_id).await?;
+    let history = messages::list(db, &session.id).await?;
     let mut chat = vec![ChatMessage {
         role: ChatRole::System,
         content: prompt::tutor_system_prompt(&profile)?,
@@ -109,11 +178,11 @@ pub async fn text_turn(
 
     // `latency_ms` = time to the first token: what the learner feels as the
     // tutor's reaction time.
-    let mut tutor = NewMessage::text(session_id, Role::Tutor, &reply);
+    let mut tutor = NewMessage::text(&session.id, Role::Tutor, &reply);
     tutor.latency_ms = first_token_ms;
     let tutor_msg = messages::append(db, tutor).await?;
     tracing::debug!(
-        session_id,
+        session_id = %session.id,
         first_token_ms,
         total_ms = started.elapsed().as_millis() as u64,
         prompt = prompt::TUTOR_PROMPT_VERSION,
@@ -167,10 +236,11 @@ mod tests {
         assert!(tutor.latency_ms.is_some());
 
         let events = events.into_inner().unwrap();
-        let TurnEvent::UserMessage { message } = &events[0] else {
+        let TurnEvent::UserMessage { message, words } = &events[0] else {
             panic!("first event should be the user message");
         };
         assert_eq!(message.text, "I goes to the park", "input is trimmed");
+        assert!(words.is_empty());
         let streamed: String = events
             .iter()
             .filter_map(|e| match e {
@@ -229,6 +299,84 @@ mod tests {
             );
             assert!(reply.text.contains('?'), "should end with a question");
         }
+    }
+
+    fn one_second_at(rate: u32) -> Captured {
+        Captured {
+            samples: vec![0.0; rate as usize],
+            sample_rate: rate,
+        }
+    }
+
+    #[tokio::test]
+    async fn voice_turn_saves_transcript_words_and_reply() {
+        use crate::stt::stub::StubStt;
+        let (pool, s) = setup().await;
+        let events = Mutex::new(Vec::new());
+        let tutor = voice_turn(
+            &pool,
+            &StubLlm,
+            &StubStt,
+            &s.id,
+            one_second_at(48_000),
+            |e| events.lock().unwrap().push(e),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(tutor.text, STUB_REPLY);
+
+        let events = events.into_inner().unwrap();
+        assert_eq!(events[0], TurnEvent::Transcribing);
+        let TurnEvent::UserMessage { message, words } = &events[1] else {
+            panic!("expected the transcribed user message");
+        };
+        assert_eq!(message.text, "I goes to the park");
+        assert_eq!(message.stt_engine.as_deref(), Some("stub"));
+        assert!(message.stt_avg_confidence.unwrap() > 0.0);
+        assert_eq!(words.len(), 5);
+
+        let saved = messages::words_for_session(&pool, &s.id).await.unwrap();
+        assert_eq!(saved.len(), 5);
+        assert_eq!(saved[1].word, "goes");
+        assert_eq!(saved[1].message_id, message.id);
+    }
+
+    #[tokio::test]
+    async fn voice_turn_with_no_speech_saves_nothing() {
+        use crate::stt::{SttEngine, Transcript};
+        struct Silent;
+        #[async_trait::async_trait]
+        impl SttEngine for Silent {
+            fn id(&self) -> &'static str {
+                "silent"
+            }
+            async fn transcribe(&self, _: Vec<f32>, _: &str) -> AppResult<Transcript> {
+                Ok(Transcript {
+                    text: "  ".into(),
+                    words: vec![],
+                    avg_confidence: 0.0,
+                })
+            }
+        }
+        let (pool, s) = setup().await;
+        let events = Mutex::new(Vec::new());
+        let out = voice_turn(
+            &pool,
+            &StubLlm,
+            &Silent,
+            &s.id,
+            one_second_at(16_000),
+            |e| events.lock().unwrap().push(e),
+        )
+        .await
+        .unwrap();
+        assert!(out.is_none());
+        assert_eq!(
+            events.into_inner().unwrap(),
+            [TurnEvent::Transcribing, TurnEvent::NothingHeard]
+        );
+        assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
     }
 
     #[test]

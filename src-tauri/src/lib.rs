@@ -1,5 +1,3 @@
-// Recording gets its first caller in M2.6 (voice turn); remove then.
-#[allow(dead_code)]
 mod audio;
 mod commands;
 mod db;
@@ -9,10 +7,8 @@ mod llm;
 mod models;
 mod settings;
 mod state;
-// The STT/TTS APIs are defined ahead of their first callers. Remove each
-// `allow` when the engine is wired in: stt (M2), tts (M3).
-#[allow(dead_code)]
 mod stt;
+// The TTS API is defined ahead of its first caller; remove in M3.
 #[allow(dead_code)]
 mod tts;
 mod tutor;
@@ -76,6 +72,10 @@ pub fn run() {
             commands::sessions::end_session,
             commands::sessions::list_sessions,
             commands::sessions::get_session_messages,
+            commands::sessions::get_session_words,
+            commands::voice::start_recording,
+            commands::voice::stop_recording,
+            commands::voice::cancel_recording,
             commands::chat::send_text_message,
             commands::models::list_models,
             commands::models::download_model,

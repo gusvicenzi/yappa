@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 
 use crate::db::{new_id, now};
 use crate::error::AppResult;
+use crate::stt::Word;
 
 /// Who wrote a message. Stored as lowercase TEXT (`'user'`, `'tutor'`, `'system'`).
 ///
@@ -95,6 +96,52 @@ pub async fn list(pool: &SqlitePool, session_id: &str) -> AppResult<Vec<Message>
             .bind(session_id)
             .fetch_all(pool)
             .await?;
+    Ok(rows)
+}
+
+/// A recognized word of a spoken message (`message_words` row).
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageWord {
+    pub message_id: String,
+    pub idx: i64,
+    pub word: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub confidence: f64,
+}
+
+/// Save the STT words of a message in one transaction.
+pub async fn add_words(pool: &SqlitePool, message_id: &str, words: &[Word]) -> AppResult<()> {
+    let mut tx = pool.begin().await?;
+    for (idx, w) in words.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO message_words (message_id, idx, word, start_ms, end_ms, confidence) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(message_id)
+        .bind(idx as i64)
+        .bind(&w.text)
+        .bind(w.start_ms as i64)
+        .bind(w.end_ms as i64)
+        .bind(w.confidence as f64)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// All words of all spoken messages in a session, in order.
+pub async fn words_for_session(pool: &SqlitePool, session_id: &str) -> AppResult<Vec<MessageWord>> {
+    let rows = sqlx::query_as::<_, MessageWord>(
+        "SELECT w.message_id, w.idx, w.word, w.start_ms, w.end_ms, w.confidence \
+         FROM message_words w JOIN messages m ON m.id = w.message_id \
+         WHERE m.session_id = ? ORDER BY m.seq, w.idx",
+    )
+    .bind(session_id)
+    .fetch_all(pool)
+    .await?;
     Ok(rows)
 }
 

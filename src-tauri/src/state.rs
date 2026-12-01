@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use sqlx::SqlitePool;
 
+use crate::audio::capture::Recording;
 use crate::engines::Engines;
 
 pub struct AppState {
@@ -23,6 +24,8 @@ pub struct AppState {
     /// Shared HTTP client (connection pooling) for downloads.
     pub http: reqwest::Client,
     pub downloads: ActiveDownloads,
+    /// The push-to-talk recording in progress, if any.
+    pub recording: Mutex<Option<Recording>>,
     engines: RwLock<Engines>,
 }
 
@@ -34,6 +37,7 @@ impl AppState {
             db,
             http: reqwest::Client::new(),
             downloads: ActiveDownloads::default(),
+            recording: Mutex::new(None),
             engines: RwLock::new(engines),
         }
     }
