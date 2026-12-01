@@ -7,6 +7,7 @@
 pub mod app;
 pub mod chat;
 pub mod llm;
+pub mod models;
 pub mod profile;
 pub mod sessions;
 pub mod settings;

@@ -7,8 +7,9 @@
 //! swapped when settings change, so they sit behind a `RwLock` (many readers
 //! or one writer at a time).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, RwLock};
 
 use sqlx::SqlitePool;
 
@@ -19,6 +20,9 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub db: SqlitePool,
+    /// Shared HTTP client (connection pooling) for downloads.
+    pub http: reqwest::Client,
+    pub downloads: ActiveDownloads,
     engines: RwLock<Engines>,
 }
 
@@ -28,6 +32,8 @@ impl AppState {
             data_dir,
             db_path,
             db,
+            http: reqwest::Client::new(),
+            downloads: ActiveDownloads::default(),
             engines: RwLock::new(engines),
         }
     }
@@ -46,5 +52,62 @@ impl AppState {
             .engines
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = engines;
+    }
+}
+
+/// Ids of models currently downloading, so the same model isn't fetched twice.
+#[derive(Default, Clone)]
+pub struct ActiveDownloads(Arc<Mutex<HashSet<String>>>);
+
+impl ActiveDownloads {
+    /// Mark `id` as downloading. Returns `None` if it already is. The mark
+    /// is removed when the returned guard is dropped (even on error/panic).
+    ///
+    /// Rust note: this "guard" pattern uses `Drop` (a destructor) as a
+    /// `finally` block that can't be forgotten.
+    pub fn begin(&self, id: &str) -> Option<DownloadGuard> {
+        let mut set = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        set.insert(id.to_string()).then(|| DownloadGuard {
+            set: self.clone(),
+            id: id.to_string(),
+        })
+    }
+
+    pub fn is_active(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(id)
+    }
+}
+
+pub struct DownloadGuard {
+    set: ActiveDownloads,
+    id: String,
+}
+
+impl Drop for DownloadGuard {
+    fn drop(&mut self) {
+        self.set
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_guard_is_exclusive_and_released_on_drop() {
+        let d = ActiveDownloads::default();
+        let g = d.begin("a").unwrap();
+        assert!(d.begin("a").is_none());
+        assert!(d.is_active("a"));
+        drop(g);
+        assert!(!d.is_active("a"));
+        assert!(d.begin("a").is_some());
     }
 }

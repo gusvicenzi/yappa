@@ -52,14 +52,14 @@ impl Default for LlmSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SttSettings {
-    /// Whisper model id from the model catalog (M2).
+    /// Whisper model id from the model catalog (`models::registry`).
     pub whisper_model: String,
 }
 
 impl Default for SttSettings {
     fn default() -> Self {
         Self {
-            whisper_model: "base.en".into(),
+            whisper_model: "whisper-base.en".into(),
         }
     }
 }

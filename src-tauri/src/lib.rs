@@ -75,6 +75,9 @@ pub fn run() {
             commands::sessions::list_sessions,
             commands::sessions::get_session_messages,
             commands::chat::send_text_message,
+            commands::models::list_models,
+            commands::models::download_model,
+            commands::models::delete_model,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -10,6 +10,7 @@ import {
   type Settings,
 } from "../lib/ipc";
 import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
+import { SpeechModelPicker } from "./SpeechModelPicker";
 
 interface Props {
   settings: Settings;
@@ -73,6 +74,17 @@ export function SettingsDialog({
     }
   }
 
+  async function saveWhisperModel(whisperModel: string) {
+    setSaveError(null);
+    try {
+      onSettingsChange(
+        await api.updateSettings({ ...settings, stt: { ...settings.stt, whisperModel } }),
+      );
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
   async function saveProfile(nativeLang: string, cefrLevel: CefrLevel) {
     setSaveError(null);
     try {
@@ -91,7 +103,7 @@ export function SettingsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        className="w-full max-w-lg space-y-6 rounded-xl bg-white p-6 shadow-xl"
+        className="max-h-[90vh] w-full max-w-lg space-y-6 overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -155,6 +167,14 @@ export function SettingsDialog({
           <p className="text-xs text-slate-500">
             Smaller models reply faster. New conversations use the selected model.
           </p>
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-sm font-medium">Speech recognition (Whisper)</h3>
+          <SpeechModelPicker
+            selected={settings.stt.whisperModel}
+            onSelect={(id) => void saveWhisperModel(id)}
+          />
         </section>
 
         <section className="grid grid-cols-2 gap-4">

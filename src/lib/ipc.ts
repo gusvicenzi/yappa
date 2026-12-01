@@ -102,11 +102,43 @@ export type TurnEvent =
   | { type: "tutorDelta"; text: string }
   | { type: "turnDone"; message: Message };
 
+export interface ModelLicense {
+  id: string;
+  name: string;
+  url: string;
+  summary: string;
+}
+
+export interface ModelStatus {
+  id: string;
+  kind: "stt";
+  name: string;
+  description: string;
+  languages: string[];
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  license: ModelLicense;
+  installed: boolean;
+}
+
+/** Payload of the global `models://progress` event. */
+export interface DownloadProgress {
+  id: string;
+  downloaded: number;
+  total: number;
+}
+
 export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
   listLlmModels: () => invoke<ModelInfo[]>("list_llm_models"),
+
+  listModels: () => invoke<ModelStatus[]>("list_models"),
+  downloadModel: (id: string, acceptLicense: boolean) =>
+    invoke<void>("download_model", { id, acceptLicense }),
+  deleteModel: (id: string) => invoke<void>("delete_model", { id }),
 
   getProfile: () => invoke<Profile>("get_profile"),
   updateProfile: (nativeLang: string, cefrLevel: CefrLevel) =>
