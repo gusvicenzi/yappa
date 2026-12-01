@@ -15,6 +15,8 @@ mod state;
 mod stt;
 #[allow(dead_code)]
 mod tts;
+// First caller in M1.5 (text turn); remove then.
+#[allow(dead_code)]
 mod tutor;
 
 use tauri::Manager;
