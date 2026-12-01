@@ -67,7 +67,6 @@ pub trait LlmProvider: Send + Sync {
     async fn chat_stream(&self, req: ChatRequest) -> AppResult<ChatStream>;
 
     /// Ask for JSON that matches `schema` (used by correction analysis, M4).
-    #[allow(dead_code)] // first caller in M4
     async fn chat_json(
         &self,
         req: ChatRequest,

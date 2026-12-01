@@ -116,6 +116,10 @@ UI: release  ──invoke(stop_recording, channel)──►
 UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels the TTS worker (CancellationToken)
 ```
 
+**Analysis output (M4, `tutor/analysis.rs`).** `chat_json` sends a JSON Schema as Ollama's `format` (streamed, then joined and parsed). The schema has `corrections[]` (`kind` grammar|vocabulary|naturalness, `original`, `suggestion`, `explanation`, `severity` 1–3, `pattern_key`, `pattern_description`), `topics[]` (`name`, `category` enum), and `vocabulary[]` (`lemma`, `misused`). The LLM never emits `pronunciation`, because it only sees text. Validation has two tiers:
+- Hard errors (shape or enum mismatch, empty fields, severity out of range, an unusable key) trigger **one retry**, with the error fed back to the model.
+- Soft fixes are applied silently: trimming, length and count caps, snake_case keys, lowercase lemmas, and de-duplication. Corrections that change nothing, or quote words the learner never said, are dropped.
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.

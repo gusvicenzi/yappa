@@ -93,6 +93,10 @@ struct ChatBody<'a> {
     /// first token arrives sooner. Ignored by non-thinking models.
     think: bool,
     keep_alive: &'a str,
+    /// A JSON Schema the reply must match (structured outputs). Ollama turns
+    /// it into a grammar, so the model can only emit matching JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'a serde_json::Value>,
     options: ChatOptions,
 }
 
@@ -224,12 +228,41 @@ impl LlmProvider for OllamaProvider {
     }
 
     async fn chat_stream(&self, req: ChatRequest) -> AppResult<ChatStream> {
+        self.post_chat(&req, None).await
+    }
+
+    /// Structured output: stream the reply (so the per-read timeout still
+    /// guards a slow model), join it, and parse it as JSON. A reply that isn't
+    /// valid JSON (e.g. cut off) is an `AppError::Json`, which callers may retry.
+    async fn chat_json(
+        &self,
+        req: ChatRequest,
+        schema: serde_json::Value,
+    ) -> AppResult<serde_json::Value> {
+        let deltas: Vec<ChatDelta> = self
+            .post_chat(&req, Some(&schema))
+            .await?
+            .try_collect()
+            .await?;
+        let text: String = deltas.into_iter().map(|d| d.text).collect();
+        Ok(serde_json::from_str(strip_code_fence(&text))?)
+    }
+}
+
+impl OllamaProvider {
+    /// POST /api/chat with streaming on, optionally constrained to `format`.
+    async fn post_chat(
+        &self,
+        req: &ChatRequest,
+        format: Option<&serde_json::Value>,
+    ) -> AppResult<ChatStream> {
         let body = ChatBody {
             model: &req.model,
             messages: &req.messages,
             stream: true,
             think: false,
             keep_alive: KEEP_ALIVE,
+            format,
             options: ChatOptions {
                 temperature: req.temperature,
             },
@@ -248,14 +281,16 @@ impl LlmProvider for OllamaProvider {
             resp.bytes_stream().map_err(io::Error::other),
         ))
     }
+}
 
-    async fn chat_json(
-        &self,
-        _req: ChatRequest,
-        _schema: serde_json::Value,
-    ) -> AppResult<serde_json::Value> {
-        Err(engine_err("structured chat is not implemented yet"))
-    }
+/// Some models wrap JSON in a Markdown fence even under a grammar; unwrap it.
+fn strip_code_fence(text: &str) -> &str {
+    let t = text.trim();
+    let Some(rest) = t.strip_prefix("```") else {
+        return t;
+    };
+    let rest = rest.strip_prefix("json").unwrap_or(rest);
+    rest.strip_suffix("```").unwrap_or(rest).trim()
 }
 
 #[cfg(test)]
@@ -330,12 +365,21 @@ mod tests {
             stream: true,
             think: false,
             keep_alive: KEEP_ALIVE,
+            format: None,
             options: ChatOptions { temperature: None },
         };
         let json = serde_json::to_value(&body).unwrap();
         assert_eq!(json["think"], false);
+        assert!(json.get("format").is_none(), "no format unless asked");
         assert_eq!(json["messages"][0]["role"], "user");
         assert!(json["options"].get("temperature").is_none());
+    }
+
+    #[test]
+    fn strips_markdown_fences() {
+        assert_eq!(strip_code_fence(" {\"a\":1} "), "{\"a\":1}");
+        assert_eq!(strip_code_fence("```json\n{\"a\":1}\n```"), "{\"a\":1}");
+        assert_eq!(strip_code_fence("```\n[]\n```"), "[]");
     }
 
     #[tokio::test]
@@ -373,5 +417,29 @@ mod tests {
         let deltas: Vec<_> = p.chat_stream(req).await.unwrap().collect().await;
         let text: String = deltas.into_iter().map(|d| d.unwrap().text).collect();
         assert!(text.to_lowercase().contains("hello"), "{text}");
+    }
+
+    /// Structured output against the first local chat model.
+    #[tokio::test]
+    #[ignore]
+    async fn live_chat_json() {
+        let p = OllamaProvider::new("http://localhost:11434").unwrap();
+        let model = p.list_models().await.unwrap().remove(0).name;
+        let req = ChatRequest {
+            model,
+            messages: vec![ChatMessage {
+                role: super::super::ChatRole::User,
+                content: "Ollama is 22 years old. Return its age as JSON.".into(),
+            }],
+            temperature: Some(0.0),
+        };
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": { "age": { "type": "integer" } },
+            "required": ["age"]
+        });
+        let v = p.chat_json(req, schema).await.unwrap();
+        // Check the shape, not the answer: small models may get the fact wrong.
+        assert!(v["age"].is_i64(), "{v}");
     }
 }

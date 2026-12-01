@@ -71,7 +71,7 @@ Facts verified on 2026-12-01:
 
 ## M4 — Corrections & progress tracking
 
-- [ ] **M4.1** 🔎 Define the analysis JSON schema: corrections[], topics[], vocabulary[], each correction with a `pattern_key`. Add `LlmProvider::chat_json` via Ollama `format: <JSON schema>`. Deserialize into Rust structs and validate (enums, non-empty, length caps), retrying once on invalid output.
+- [x] **M4.1** 🔎 Define the analysis JSON schema: corrections[], topics[], vocabulary[], each correction with a `pattern_key`. Add `LlmProvider::chat_json` via Ollama `format: <JSON schema>`. Deserialize into Rust structs and validate (enums, non-empty, length caps), retrying once on invalid output.
 - [ ] **M4.2** Add the analysis prompt v1 (`prompts/analysis_v1.md`). It must avoid flagging correct sentences, normalize pattern keys against the existing keys we pass in, and use CEFR-appropriate explanations.
 - [ ] **M4.3** Add analysis persistence in one transaction: `corrections`, upsert `error_patterns` (occurrences, last_seen), `topics` and `session_topics`, `vocabulary` (times_used/misused), and `messages.analysis_status`.
 - [ ] **M4.4** Run the analysis as a background task after each user turn (it never blocks the voice loop) and emit `analysis://ready`. On startup, re-run messages left `pending`.
