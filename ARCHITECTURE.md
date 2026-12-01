@@ -45,7 +45,7 @@ src-tauri/
     audio/     mod.rs capture.rs playback.rs resample.rs
     tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs
     models/    mod.rs registry.rs download.rs
-    db/        mod.rs repo/{profiles,sessions,messages,analysis,progress}.rs
+    db/        mod.rs profiles.rs sessions.rs messages.rs analysis.rs (progress.rs in M4.7)
 ```
 
 **Rust notes for a TS developer**
@@ -125,6 +125,11 @@ UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels th
 - It also gets a worked example from `LanguagePack::analysis_example`, CEFR-specific guidance on explanations and focus, and the tutor's previous message as context only.
 - Temperature is 0.
 - The prompt tells the model that the text comes from speech recognition, so punctuation, capitals and spelling are never flagged.
+
+**Analysis persistence (`db/analysis.rs`).** `save(message_id, analysis)` writes one message's results in a single transaction and sets `analysis_status = done` in that same transaction. If the message is already `done`, it is a no-op, so re-runs never double-count. The counting rules:
+- `error_patterns.occurrences` goes up by 1 per correction, and a new occurrence puts the pattern back to `active`. The description is set once, when the pattern is created: from the `LanguagePack` for starter keys, otherwise from the model.
+- `session_topics.relevance` is the number of messages in the session that touched the topic.
+- `vocabulary.times_used` goes up by 1 per message, and `times_misused` goes up when the word was misused.
 
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 

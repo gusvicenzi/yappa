@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::db::{new_id, now};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::stt::Word;
 
 /// Who wrote a message. Stored as lowercase TEXT (`'user'`, `'tutor'`, `'system'`).
@@ -20,6 +20,19 @@ pub enum Role {
     System,
 }
 
+/// Where a user message is in the correction pipeline (M4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+pub enum AnalysisStatus {
+    /// Not analyzed (tutor/system messages, or analysis turned off).
+    None,
+    /// Queued or running; re-run on startup if the app quit mid-way.
+    Pending,
+    Done,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -32,7 +45,7 @@ pub struct Message {
     pub stt_engine: Option<String>,
     pub stt_avg_confidence: Option<f64>,
     pub latency_ms: Option<i64>,
-    pub analysis_status: String,
+    pub analysis_status: AnalysisStatus,
     pub created_at: String,
 }
 
@@ -99,6 +112,25 @@ pub async fn list(pool: &SqlitePool, session_id: &str) -> AppResult<Vec<Message>
     Ok(rows)
 }
 
+/// Set a message's analysis status (`Done` is set by `db::analysis::save`
+/// together with the results).
+#[allow(dead_code)] // first used by the analysis task (M4.4)
+pub async fn set_analysis_status(
+    pool: &SqlitePool,
+    message_id: &str,
+    status: AnalysisStatus,
+) -> AppResult<()> {
+    let res = sqlx::query("UPDATE messages SET analysis_status = ? WHERE id = ?")
+        .bind(status)
+        .bind(message_id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("message".into()));
+    }
+    Ok(())
+}
+
 /// A recognized word of a spoken message (`message_words` row).
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -162,10 +194,25 @@ mod tests {
         assert_eq!((a.seq, b.seq), (1, 2));
         assert_eq!(b.role, Role::Tutor);
         assert_eq!(b.latency_ms, Some(420));
-        assert_eq!(a.analysis_status, "none");
+        assert_eq!(a.analysis_status, AnalysisStatus::None);
 
         let all = list(&pool, &s.id).await.unwrap();
         assert_eq!(all, vec![a, b]);
+    }
+
+    #[tokio::test]
+    async fn sets_analysis_status() {
+        let (pool, s) = sessions::tests::setup().await;
+        let m = append(&pool, NewMessage::text(&s.id, Role::User, "hi"))
+            .await
+            .unwrap();
+        set_analysis_status(&pool, &m.id, AnalysisStatus::Pending)
+            .await
+            .unwrap();
+        let all = list(&pool, &s.id).await.unwrap();
+        assert_eq!(all[0].analysis_status, AnalysisStatus::Pending);
+        let err = set_analysis_status(&pool, "nope", AnalysisStatus::Done).await;
+        assert_eq!(err.unwrap_err().kind(), "not_found");
     }
 
     #[tokio::test]

@@ -572,7 +572,7 @@ mod tests {
             stt_engine: None,
             stt_avg_confidence: None,
             latency_ms: None,
-            analysis_status: "none".into(),
+            analysis_status: crate::db::messages::AnalysisStatus::None,
             created_at: String::new(),
         };
         let msgs: Vec<Message> = (1..=40)

@@ -11,6 +11,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::error::AppResult;
 
+#[allow(dead_code)] // wired into the analysis task in M4.4
+pub mod analysis;
 pub mod messages;
 pub mod profiles;
 pub mod sessions;
