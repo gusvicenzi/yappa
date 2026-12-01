@@ -1,4 +1,5 @@
-//! Runs correction analysis in the background, one message at a time.
+//! Runs correction analysis in the background, one message at a time, and
+//! then writes summaries for ended sessions (M4.8).
 //!
 //! The orchestrator saves every learner message as `pending`. After a turn
 //! finishes, the command calls `AnalysisWorker::nudge()`; the worker then
@@ -19,12 +20,12 @@ use tokio::sync::Notify;
 
 use crate::db::analysis as repo;
 use crate::db::messages::{self, AnalysisStatus};
-use crate::db::profiles;
+use crate::db::{profiles, sessions};
 use crate::error::AppResult;
 use crate::llm::LlmProvider;
 use crate::settings;
-use crate::tutor::analysis;
 use crate::tutor::prompt::ANALYSIS_PROMPT_VERSION;
+use crate::tutor::{analysis, summary};
 
 /// Payload of the global `analysis://ready` event.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -34,6 +35,49 @@ pub struct AnalysisReady {
     pub session_id: String,
     /// `Done` or `Failed`.
     pub status: AnalysisStatus,
+}
+
+/// Payload of the global `session://summary` event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryReady {
+    pub session_id: String,
+    pub summary: String,
+}
+
+/// Only sessions that ended this recently get an automatic summary.
+const SUMMARY_WINDOW_DAYS: i64 = 7;
+
+/// Summarize ended sessions that need it. A session whose summary fails is
+/// added to `failed` and skipped until the app restarts (no retry loop).
+pub async fn process_summaries(
+    db: &SqlitePool,
+    llm: &dyn LlmProvider,
+    failed: &mut HashSet<String>,
+    on_summary: &impl Fn(SummaryReady),
+) -> AppResult<usize> {
+    let since = (chrono::Utc::now() - chrono::Duration::days(SUMMARY_WINDOW_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut written = 0;
+    for session_id in sessions::needing_summary(db, &since).await? {
+        if failed.contains(&session_id) {
+            continue;
+        }
+        match summary::summarize_session(db, llm, &session_id).await {
+            Ok(summary) => {
+                written += 1;
+                on_summary(SummaryReady {
+                    session_id,
+                    summary,
+                });
+            }
+            Err(e) => {
+                tracing::warn!(%session_id, error = %e, "session summary failed");
+                failed.insert(session_id);
+            }
+        }
+    }
+    Ok(written)
 }
 
 /// Analyze one message and save the result (marks it `done`).
@@ -130,24 +174,34 @@ impl AnalysisWorker {
     ///
     /// Rust note: returning `impl Future + Send + 'static` is like returning an
     /// un-awaited Promise that owns everything it uses, so any executor can run it.
-    pub fn run<L, R>(
+    pub fn run<L, R, S>(
         &self,
         db: SqlitePool,
         llm: L,
         on_ready: R,
+        on_summary: S,
     ) -> impl Future<Output = ()> + Send + 'static
     where
         L: Fn() -> Arc<dyn LlmProvider> + Send + 'static,
         R: Fn(AnalysisReady) + Send + Sync + 'static,
+        S: Fn(SummaryReady) + Send + Sync + 'static,
     {
         let wake = self.wake.clone();
         self.nudge();
         async move {
+            let mut failed_summaries = HashSet::new();
             loop {
                 wake.notified().await;
                 let provider = llm();
+                // Analyses first: a summary waits for its session's last one.
                 if let Err(e) = process_pending(&db, provider.as_ref(), &on_ready).await {
                     tracing::error!(error = %e, "analysis worker error");
+                }
+                if let Err(e) =
+                    process_summaries(&db, provider.as_ref(), &mut failed_summaries, &on_summary)
+                        .await
+                {
+                    tracing::error!(error = %e, "summary worker error");
                 }
             }
         }
@@ -297,6 +351,7 @@ mod tests {
             move |e| {
                 let _ = tx.send(e);
             },
+            |_| {},
         ));
         // Startup recovery: the leftover pending message is processed.
         let e = rx.recv().await.unwrap();

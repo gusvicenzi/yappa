@@ -80,6 +80,8 @@ export interface SessionListItem {
   llmModel: string;
   messageCount: number;
   firstUserText: string | null;
+  /** End-of-session summary; null until the background worker writes it. */
+  summary: string | null;
 }
 
 export type Role = "user" | "tutor" | "system";
@@ -209,6 +211,12 @@ export interface ProgressSummary {
   recentWords: { lemma: string; timesUsed: number; timesMisused: number }[];
   /** Last 30 days, oldest first; group by local day in the UI. */
   recentSessions: { startedAt: string; messages: number }[];
+}
+
+/** Payload of the global `session://summary` event (Rust `SummaryReady`). */
+export interface SummaryReady {
+  sessionId: string;
+  summary: string;
 }
 
 /** Payload of the global `analysis://ready` event (Rust `AnalysisReady`). */

@@ -45,6 +45,14 @@ function App() {
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
 
+  // A summary is written in the background after a session ends.
+  useEffect(() => {
+    const unlisten = listen("session://summary", () => refreshSessions());
+    return () => {
+      void unlisten.then((off) => off());
+    };
+  }, [refreshSessions]);
+
   // "Yappa → Settings…" (⌘,) in the macOS menu bar.
   useEffect(() => {
     const unlisten = listen("menu://open-settings", () => setSettingsOpen(true));
@@ -120,7 +128,11 @@ function App() {
             onBusyChange={setBusy}
           />
         ) : active ? (
-          <EndedSession sessionId={active.id} onNew={() => void newConversation()} />
+          <EndedSession
+            sessionId={active.id}
+            summary={sessions.find((s) => s.id === active.id)?.summary ?? null}
+            onNew={() => void newConversation()}
+          />
         ) : (
           <Welcome
             hasModel={!!settings?.llm.model}
@@ -180,7 +192,15 @@ function Welcome({
 }
 
 /** Read-only transcript of a finished conversation. */
-function EndedSession({ sessionId, onNew }: { sessionId: string; onNew: () => void }) {
+function EndedSession({
+  sessionId,
+  summary,
+  onNew,
+}: {
+  sessionId: string;
+  summary: string | null;
+  onNew: () => void;
+}) {
   const [messages, setMessages] = useState<Message[]>([]);
   useEffect(() => {
     api
@@ -194,6 +214,20 @@ function EndedSession({ sessionId, onNew }: { sessionId: string; onNew: () => vo
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <div className="flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
+            {messages.some((m) => m.role === "user") && (
+              <section className="mb-3 rounded-lg border border-indigo-100 bg-indigo-50/60 px-4 py-3">
+                <h2 className="mb-1 text-xs font-medium tracking-wide text-indigo-800 uppercase">
+                  Summary
+                </h2>
+                {summary ? (
+                  <p className="text-sm leading-relaxed text-slate-800">{summary}</p>
+                ) : (
+                  <p className="text-sm text-slate-500">
+                    The tutor writes a summary a few seconds after a conversation ends.
+                  </p>
+                )}
+              </section>
+            )}
             {messages.map((m) => (
               <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : ""}`}>
                 <div

@@ -31,6 +31,8 @@ pub struct SessionListItem {
     pub message_count: i64,
     /// The learner's first message, used as a title. `None` for an empty session.
     pub first_user_text: Option<String>,
+    /// End-of-session summary (M4.8); `None` until written.
+    pub summary: Option<String>,
 }
 
 pub struct NewSession<'a> {
@@ -74,13 +76,45 @@ pub async fn end(pool: &SqlitePool, id: &str) -> AppResult<Session> {
     get(pool, id).await
 }
 
+/// Save the end-of-session summary.
+pub async fn set_summary(pool: &SqlitePool, id: &str, summary: &str) -> AppResult<()> {
+    let res = sqlx::query("UPDATE sessions SET summary = ? WHERE id = ?")
+        .bind(summary)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("session {id}")));
+    }
+    Ok(())
+}
+
+/// Ended sessions that still need a summary, oldest first: ended at or
+/// after `since` (so old history isn't back-filled all at once), the learner
+/// said something, and none of their messages is still waiting for analysis
+/// (so the summary can use every correction).
+pub async fn needing_summary(pool: &SqlitePool, since: &str) -> AppResult<Vec<String>> {
+    let ids = sqlx::query_scalar(
+        "SELECT s.id FROM sessions s \
+         WHERE s.ended_at IS NOT NULL AND s.ended_at >= ? AND s.summary IS NULL \
+           AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user') \
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id \
+                             AND m.analysis_status = 'pending') \
+         ORDER BY s.ended_at",
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids)
+}
+
 /// Newest first.
 pub async fn list(pool: &SqlitePool, profile_id: &str) -> AppResult<Vec<SessionListItem>> {
     let rows = sqlx::query_as::<_, SessionListItem>(
         "SELECT s.id, s.started_at, s.ended_at, s.llm_model, \
            (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count, \
            (SELECT m.text FROM messages m WHERE m.session_id = s.id AND m.role = 'user' \
-              ORDER BY m.seq LIMIT 1) AS first_user_text \
+              ORDER BY m.seq LIMIT 1) AS first_user_text, s.summary \
          FROM sessions s WHERE s.profile_id = ? ORDER BY s.started_at DESC",
     )
     .bind(profile_id)
@@ -135,5 +169,97 @@ pub(crate) mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].message_count, 2);
         assert_eq!(items[0].first_user_text.as_deref(), Some("I goes home"));
+        assert_eq!(items[0].summary, None);
+    }
+
+    #[tokio::test]
+    async fn needing_summary_waits_for_end_speech_and_analysis() {
+        use crate::db::messages::AnalysisStatus;
+        let (pool, s) = setup().await;
+        assert!(
+            needing_summary(&pool, "2000-01-01")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let m = messages::append(
+            &pool,
+            NewMessage {
+                analysis_status: AnalysisStatus::Pending,
+                ..NewMessage::text(&s.id, Role::User, "hi")
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            needing_summary(&pool, "2000-01-01")
+                .await
+                .unwrap()
+                .is_empty(),
+            "not ended"
+        );
+
+        end(&pool, &s.id).await.unwrap();
+        assert!(
+            needing_summary(&pool, "2000-01-01")
+                .await
+                .unwrap()
+                .is_empty(),
+            "analysis pending"
+        );
+
+        messages::set_analysis_status(&pool, &m.id, AnalysisStatus::Done)
+            .await
+            .unwrap();
+        assert_eq!(
+            needing_summary(&pool, "2000-01-01").await.unwrap(),
+            std::slice::from_ref(&s.id)
+        );
+
+        set_summary(&pool, &s.id, "Great chat.").await.unwrap();
+        assert!(
+            needing_summary(&pool, "2000-01-01")
+                .await
+                .unwrap()
+                .is_empty(),
+            "already summarized"
+        );
+        assert_eq!(
+            get(&pool, &s.id).await.unwrap().summary.as_deref(),
+            Some("Great chat.")
+        );
+
+        // An ended session where the learner said nothing gets no summary.
+        let empty = create(
+            &pool,
+            NewSession {
+                profile_id: &s.profile_id,
+                target_lang: "en",
+                llm_provider: "stub",
+                llm_model: "stub",
+            },
+        )
+        .await
+        .unwrap();
+        end(&pool, &empty.id).await.unwrap();
+        assert!(
+            needing_summary(&pool, "2000-01-01")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Sessions that ended before `since` are left alone.
+        sqlx::query("UPDATE sessions SET summary = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            needing_summary(&pool, "2999-01-01")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

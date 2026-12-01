@@ -144,6 +144,13 @@ Typed text has no confidence data, so it is unaffected.
 
 **Progress page (M4.7, `db/progress.rs`).** `get_progress_summary` returns totals, the top 10 patterns, the top 15 topics, the 40 newest words, and the last 30 days of sessions, all for the profile's current language. Sessions are returned as raw points, and the UI groups them by *local* day, because SQL only knows UTC.
 
+**Session summary (M4.8, `tutor/summary.rs`, `prompts/session_summary_v1.md`).** `end_session` only marks the session ended and nudges the background worker, so it never waits on the LLM. After processing pending analyses, the worker summarizes sessions that meet all of these conditions:
+- the session ended in the last 7 days and has no summary;
+- the learner said something;
+- no messages are still `pending`, so the summary can mention the session's real corrections.
+
+The summary is 3–4 plain-text sentences written at the learner's level: what they talked about, one thing done well, and one or two things to practice. It is saved to `sessions.summary` and announced with `session://summary { sessionId, summary }`. A failed summary is retried on the next app start, not in a loop.
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.
@@ -169,7 +176,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 
 `TurnEvent` is a tagged enum: `Transcript{…}`, `TutorDelta{text}`, `TutorSentence{idx,text}`, `PlaybackStarted`, `PlaybackEnded`, `TurnDone{message_ids, latency_ms}`, `Error{…}`. It is serialized with `#[serde(tag = "type")]`, so on the TS side it is a discriminated union. TS types are hand-written in `src/lib/ipc.ts` for now (we could move to `specta` later).
 
-Global events: `models://progress`, `analysis://ready`, `audio://level` (mic meter, M2), `vad://state` (M5).
+Global events: `models://progress`, `analysis://ready`, `session://summary`, `audio://level` (mic meter, M2), `vad://state` (M5).
 
 ## Persistence
 

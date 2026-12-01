@@ -30,7 +30,11 @@ pub async fn start_session(state: State<'_, AppState>) -> AppResult<Session> {
 
 #[tauri::command]
 pub async fn end_session(state: State<'_, AppState>, session_id: String) -> AppResult<Session> {
-    sessions::end(&state.db, &session_id).await
+    let session = sessions::end(&state.db, &session_id).await?;
+    // The worker writes the summary in the background (after any pending
+    // analysis) and emits `session://summary`; ending never waits on the LLM.
+    state.analysis.nudge();
+    Ok(session)
 }
 
 #[tauri::command]

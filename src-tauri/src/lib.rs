@@ -66,11 +66,13 @@ async fn init_state(app: &tauri::AppHandle) -> AppResult<AppState> {
     ))
 }
 
-/// Run correction analysis in the background and announce each result
-/// with the global `analysis://ready` event.
+/// Run correction analysis and session summaries in the background, and
+/// announce results with the global `analysis://ready` and
+/// `session://summary` events.
 fn start_analysis_worker(app: &tauri::AppHandle, state: &AppState) {
     let engines_app = app.clone();
     let emit_app = app.clone();
+    let summary_app = app.clone();
     let worker = state.analysis.run(
         state.db.clone(),
         // Read engines at use time: Settings may swap the provider.
@@ -78,6 +80,11 @@ fn start_analysis_worker(app: &tauri::AppHandle, state: &AppState) {
         move |ready| {
             if let Err(e) = emit_app.emit("analysis://ready", ready) {
                 tracing::warn!(error = %e, "could not emit analysis://ready");
+            }
+        },
+        move |summary| {
+            if let Err(e) = summary_app.emit("session://summary", summary) {
+                tracing::warn!(error = %e, "could not emit session://summary");
             }
         },
     );

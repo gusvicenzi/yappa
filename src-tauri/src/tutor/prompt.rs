@@ -12,10 +12,12 @@ use crate::tutor::language::{self, LanguagePack};
 
 const TUTOR_SYSTEM_V1: &str = include_str!("../../prompts/tutor_system_v1.md");
 const ANALYSIS_V1: &str = include_str!("../../prompts/analysis_v1.md");
+const SESSION_SUMMARY_V1: &str = include_str!("../../prompts/session_summary_v1.md");
 
 /// Version tag for the prompt, for logs and future A/B comparisons.
 pub const TUTOR_PROMPT_VERSION: &str = "tutor_system_v1";
 pub const ANALYSIS_PROMPT_VERSION: &str = "analysis_v1";
+pub const SUMMARY_PROMPT_VERSION: &str = "session_summary_v1";
 
 /// Most of the learner's own pattern keys listed in the analysis prompt.
 /// Keeps the prompt short; callers pass the most frequent ones first.
@@ -91,6 +93,19 @@ pub fn analysis_system_prompt(
         .replace("{{known_patterns}}", &lines.join("\n"))
         .replace("{{example}}", target.analysis_example);
 
+    Ok(prompt.replace(". \n", ".\n").trim().to_string())
+}
+
+/// System prompt for the end-of-session summary.
+pub fn session_summary_prompt(profile: &Profile) -> AppResult<String> {
+    let target = target_pack(profile)?;
+    let prompt = SESSION_SUMMARY_V1
+        .replace("{{target_language}}", target.name)
+        .replace(
+            "{{native_language_line}}",
+            &native_language_line(profile, &target),
+        )
+        .replace("{{cefr_level}}", &profile.cefr_level);
     Ok(prompt.replace(". \n", ".\n").trim().to_string())
 }
 
@@ -237,6 +252,16 @@ mod tests {
             "{}",
             analysis_system_prompt(&profile("pt", "B1"), &[]).unwrap()
         );
+    }
+
+    #[test]
+    fn summary_prompt_fills_placeholders() {
+        let p = session_summary_prompt(&profile("pt", "A2")).unwrap();
+        assert!(!p.contains("{{"), "unfilled placeholder in:\n{p}");
+        assert!(p.contains("English practice conversation"));
+        assert!(p.contains("a learner at A2 level"));
+        assert!(p.contains("Their native language is Portuguese."));
+        assert!(p.contains("Plain text only"));
     }
 
     #[test]
