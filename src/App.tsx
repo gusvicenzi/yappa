@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
 import { CorrectionsPanel } from "./components/CorrectionsPanel";
+import { ProgressPage } from "./components/ProgressPage";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import {
@@ -22,6 +23,8 @@ function App() {
   const [activeModel, setActiveModel] = useState<string>("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** The main area shows the Progress page instead of a conversation. */
+  const [showProgress, setShowProgress] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refreshSessions = useCallback(() => {
@@ -52,6 +55,7 @@ function App() {
 
   async function newConversation() {
     setError(null);
+    setShowProgress(false);
     try {
       // Reuse the current conversation if nothing has been said yet.
       const current = sessions.find((s) => s.id === active?.id);
@@ -71,6 +75,7 @@ function App() {
     const item = sessions.find((s) => s.id === id);
     if (!item) return;
     setError(null);
+    setShowProgress(false);
     setActive({
       id: item.id,
       profileId: profile?.id ?? "",
@@ -93,6 +98,8 @@ function App() {
         onSelect={selectSession}
         onNew={() => void newConversation()}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenProgress={() => setShowProgress(true)}
+        progressActive={showProgress}
         busy={busy}
       />
 
@@ -102,7 +109,9 @@ function App() {
             {error}
           </p>
         )}
-        {active && !active.endedAt ? (
+        {showProgress ? (
+          <ProgressPage />
+        ) : active && !active.endedAt ? (
           <ChatView
             key={active.id}
             sessionId={active.id}

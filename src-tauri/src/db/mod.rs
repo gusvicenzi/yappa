@@ -14,6 +14,7 @@ use crate::error::AppResult;
 pub mod analysis;
 pub mod messages;
 pub mod profiles;
+pub mod progress;
 pub mod sessions;
 
 pub const DB_FILE_NAME: &str = "yappa.db";

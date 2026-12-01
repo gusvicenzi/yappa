@@ -45,7 +45,7 @@ src-tauri/
     audio/     mod.rs capture.rs playback.rs resample.rs
     tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs
     models/    mod.rs registry.rs download.rs
-    db/        mod.rs profiles.rs sessions.rs messages.rs analysis.rs (progress.rs in M4.7)
+    db/        mod.rs profiles.rs sessions.rs messages.rs analysis.rs progress.rs
 ```
 
 **Rust notes for a TS developer**
@@ -141,6 +141,8 @@ Typed text has no confidence data, so it is unaffected.
 - `vocabulary.times_used` goes up by 1 per message, and `times_misused` goes up when the word was misused.
 
 **Pattern status (M4.5, `tutor/patterns.rs`).** A pattern's status is computed from its *clean turns*: analyzed learner messages after its `last_seen` that have at least `minWords` words. With the defaults, 8 clean turns makes it `improving` and 25 makes it `mastered`. A new occurrence resets it to `active`. The thresholds live in the `patterns` settings section (`PatternRule`), which has no UI yet. Statuses are recomputed inside `save`'s transaction. `first_seen`/`last_seen` use the message's own `created_at`, not the analysis time.
+
+**Progress page (M4.7, `db/progress.rs`).** `get_progress_summary` returns totals, the top 10 patterns, the top 15 topics, the 40 newest words, and the last 30 days of sessions, all for the profile's current language. Sessions are returned as raw points, and the UI groups them by *local* day, because SQL only knows UTC.
 
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 

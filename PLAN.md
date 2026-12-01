@@ -77,7 +77,7 @@ Facts verified on 2026-12-01:
 - [x] **M4.4** Run the analysis as a background task after each user turn (it never blocks the voice loop) and emit `analysis://ready`. On startup, re-run messages left `pending`.
 - [x] **M4.5** Add a pattern status rule: `improving` when there are no occurrences in the last N user turns that touched the topic, and `mastered` after a longer streak. Keep it simple and configurable, with unit tests.
 - [x] **M4.6** UI: a corrections panel beside the chat (per message: original → suggestion, explanation, kind badge).
-- [ ] **M4.7** UI: a Progress page with top recurring patterns, topics practiced, vocabulary learned, and sessions over time. Add the `get_progress_summary` command.
+- [x] **M4.7** UI: a Progress page with top recurring patterns, topics practiced, vocabulary learned, and sessions over time. Add the `get_progress_summary` command.
 - [ ] **M4.8** Add a session summary on `end_session` (LLM call) stored in `sessions.summary`.
 
 **Try it:** make deliberate mistakes ("She don't like it", "I am agree"). Corrections appear beside the chat, and the Progress page shows the recurring patterns.

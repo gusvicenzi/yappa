@@ -6,10 +6,22 @@ interface Props {
   onSelect: (id: string) => void;
   onNew: () => void;
   onOpenSettings: () => void;
+  onOpenProgress: () => void;
+  /** The Progress page is showing (no session is highlighted then). */
+  progressActive: boolean;
   busy: boolean;
 }
 
-export function Sidebar({ sessions, activeId, onSelect, onNew, onOpenSettings, busy }: Props) {
+export function Sidebar({
+  sessions,
+  activeId,
+  onSelect,
+  onNew,
+  onOpenSettings,
+  onOpenProgress,
+  progressActive,
+  busy,
+}: Props) {
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
@@ -32,6 +44,16 @@ export function Sidebar({ sessions, activeId, onSelect, onNew, onOpenSettings, b
         >
           New conversation
         </button>
+        <button
+          type="button"
+          onClick={onOpenProgress}
+          disabled={busy}
+          className={`mt-2 w-full rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-50 ${
+            progressActive ? "bg-indigo-50 text-indigo-900" : "text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          Progress
+        </button>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-2 pb-4">
@@ -45,7 +67,9 @@ export function Sidebar({ sessions, activeId, onSelect, onNew, onOpenSettings, b
                 type="button"
                 onClick={() => onSelect(s.id)}
                 className={`w-full rounded-md px-2 py-2 text-left text-sm ${
-                  s.id === activeId ? "bg-indigo-50 text-indigo-900" : "hover:bg-slate-100"
+                  s.id === activeId && !progressActive
+                    ? "bg-indigo-50 text-indigo-900"
+                    : "hover:bg-slate-100"
                 }`}
               >
                 <span className="line-clamp-1 font-medium">

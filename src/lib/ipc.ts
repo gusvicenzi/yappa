@@ -184,6 +184,33 @@ export interface Correction {
   createdAt: string;
 }
 
+/** Rust `tutor::patterns::PatternStatus`. */
+export type PatternStatus = "active" | "improving" | "mastered";
+
+/** Rust `db::progress::ProgressSummary` and its parts. */
+export interface ProgressSummary {
+  totals: {
+    sessions: number;
+    messages: number;
+    corrections: number;
+    words: number;
+    patternsMastered: number;
+  };
+  /** Most frequent first. */
+  patterns: {
+    key: string;
+    description: string;
+    occurrences: number;
+    status: PatternStatus;
+    lastSeen: string;
+  }[];
+  topics: { name: string; category: string | null; sessions: number; mentions: number }[];
+  /** Newest first. */
+  recentWords: { lemma: string; timesUsed: number; timesMisused: number }[];
+  /** Last 30 days, oldest first; group by local day in the UI. */
+  recentSessions: { startedAt: string; messages: number }[];
+}
+
 /** Payload of the global `analysis://ready` event (Rust `AnalysisReady`). */
 export interface AnalysisReady {
   messageId: string;
@@ -215,6 +242,7 @@ export const api = {
   getSessionWords: (sessionId: string) => invoke<MessageWord[]>("get_session_words", { sessionId }),
   getSessionCorrections: (sessionId: string) =>
     invoke<Correction[]>("get_session_corrections", { sessionId }),
+  getProgressSummary: () => invoke<ProgressSummary>("get_progress_summary"),
 
   getTtsInfo: () => invoke<TtsInfo>("get_tts_info"),
   stopPlayback: () => invoke<void>("stop_playback"),

@@ -1,9 +1,10 @@
-//! Correction analysis results for the UI.
+//! Correction analysis results and progress for the UI.
 
 use tauri::State;
 
 use crate::db::analysis::{self, CorrectionRow};
-use crate::db::sessions;
+use crate::db::progress::{self, ProgressSummary};
+use crate::db::{profiles, sessions};
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -16,4 +17,11 @@ pub async fn get_session_corrections(
 ) -> AppResult<Vec<CorrectionRow>> {
     sessions::get(&state.db, &session_id).await?; // 404 for unknown ids
     analysis::corrections_for_session(&state.db, &session_id).await
+}
+
+/// Everything the Progress page shows, for the learner's current language.
+#[tauri::command]
+pub async fn get_progress_summary(state: State<'_, AppState>) -> AppResult<ProgressSummary> {
+    let profile = profiles::ensure_default(&state.db).await?;
+    progress::summary(&state.db, &profile.id, &profile.target_lang).await
 }
