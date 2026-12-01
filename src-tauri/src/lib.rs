@@ -70,6 +70,12 @@ pub fn run() {
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::llm::list_llm_models,
+            commands::profile::get_profile,
+            commands::profile::update_profile,
+            commands::sessions::start_session,
+            commands::sessions::end_session,
+            commands::sessions::list_sessions,
+            commands::sessions::get_session_messages,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

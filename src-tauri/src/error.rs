@@ -24,7 +24,6 @@ pub enum AppError {
     #[error("database migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
 
-    #[allow(dead_code)] // first used by session commands (M1)
     #[error("{0} not found")]
     NotFound(String),
 

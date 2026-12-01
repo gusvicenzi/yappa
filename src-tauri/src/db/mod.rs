@@ -11,7 +11,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::error::AppResult;
 
+pub mod messages;
 pub mod profiles;
+pub mod sessions;
 
 pub const DB_FILE_NAME: &str = "yappa.db";
 

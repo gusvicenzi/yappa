@@ -6,4 +6,6 @@
 
 pub mod app;
 pub mod llm;
+pub mod profile;
+pub mod sessions;
 pub mod settings;

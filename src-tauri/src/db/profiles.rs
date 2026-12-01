@@ -4,7 +4,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::db::{new_id, now};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +59,38 @@ pub async fn ensure_default(pool: &SqlitePool) -> AppResult<Profile> {
     Ok(profile)
 }
 
+pub const CEFR_LEVELS: [&str; 6] = ["A1", "A2", "B1", "B2", "C1", "C2"];
+
+/// Update the learner-editable fields.
+pub async fn update(
+    pool: &SqlitePool,
+    id: &str,
+    native_lang: &str,
+    cefr_level: &str,
+) -> AppResult<Profile> {
+    if !CEFR_LEVELS.contains(&cefr_level) {
+        return Err(AppError::Invalid(format!(
+            "unknown CEFR level '{cefr_level}'"
+        )));
+    }
+    let native_lang = native_lang.trim();
+    if native_lang.is_empty() || native_lang.len() > 16 {
+        return Err(AppError::Invalid(
+            "native language must be a language code".into(),
+        ));
+    }
+    sqlx::query_as::<_, Profile>(
+        "UPDATE learner_profile SET native_lang = ?, cefr_level = ? WHERE id = ? \
+         RETURNING id, display_name, native_lang, target_lang, cefr_level, created_at",
+    )
+    .bind(native_lang)
+    .bind(cefr_level)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("profile {id}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +107,24 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn update_validates_and_saves() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let p = ensure_default(&pool).await.unwrap();
+        let updated = update(&pool, &p.id, "pt", "A2").await.unwrap();
+        assert_eq!(
+            (updated.native_lang.as_str(), updated.cefr_level.as_str()),
+            ("pt", "A2")
+        );
+        assert_eq!(
+            update(&pool, &p.id, "pt", "Z9").await.unwrap_err().kind(),
+            "invalid"
+        );
+        assert_eq!(
+            update(&pool, "nope", "pt", "B1").await.unwrap_err().kind(),
+            "not_found"
+        );
     }
 }

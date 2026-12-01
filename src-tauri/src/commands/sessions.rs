@@ -1,0 +1,49 @@
+use tauri::State;
+
+use crate::db::messages::{self, Message};
+use crate::db::profiles;
+use crate::db::sessions::{self, NewSession, Session, SessionListItem};
+use crate::error::{AppError, AppResult};
+use crate::settings;
+use crate::state::AppState;
+
+/// Start a new practice session with the current profile and LLM settings.
+#[tauri::command]
+pub async fn start_session(state: State<'_, AppState>) -> AppResult<Session> {
+    let profile = profiles::ensure_default(&state.db).await?;
+    let settings = settings::load(&state.db).await?;
+    let model = settings
+        .llm
+        .model
+        .ok_or_else(|| AppError::Invalid("Pick a model in Settings first.".into()))?;
+    sessions::create(
+        &state.db,
+        NewSession {
+            profile_id: &profile.id,
+            target_lang: &profile.target_lang,
+            llm_provider: &settings.engines.llm,
+            llm_model: &model,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn end_session(state: State<'_, AppState>, session_id: String) -> AppResult<Session> {
+    sessions::end(&state.db, &session_id).await
+}
+
+#[tauri::command]
+pub async fn list_sessions(state: State<'_, AppState>) -> AppResult<Vec<SessionListItem>> {
+    let profile = profiles::ensure_default(&state.db).await?;
+    sessions::list(&state.db, &profile.id).await
+}
+
+#[tauri::command]
+pub async fn get_session_messages(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<Vec<Message>> {
+    sessions::get(&state.db, &session_id).await?; // 404 for unknown ids
+    messages::list(&state.db, &session_id).await
+}
