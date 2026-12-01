@@ -1,3 +1,5 @@
+// Recording gets its first caller in M2.6 (voice turn); remove then.
+#[allow(dead_code)]
 mod audio;
 mod commands;
 mod db;
