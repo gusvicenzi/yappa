@@ -1,7 +1,7 @@
 // Typed wrappers around Tauri commands.
 // Keep these types in sync with the Rust structs (serde camelCase).
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** Error shape for every rejected command (Rust `AppError`). */
 export interface AppError {
@@ -25,7 +25,8 @@ export interface EngineIds {
   tts: string;
 }
 
-export type CefrLevel = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
+export const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
+export type CefrLevel = (typeof CEFR_LEVELS)[number];
 
 export interface Profile {
   id: string;
@@ -51,8 +52,76 @@ export interface Settings {
   tts: { voice: string | null; speed: number; autoSpeak: boolean };
 }
 
+export interface ModelInfo {
+  name: string;
+  sizeBytes: number | null;
+  family: string | null;
+  parameterSize: string | null;
+}
+
+export interface Session {
+  id: string;
+  profileId: string;
+  targetLang: string;
+  scenario: string | null;
+  llmProvider: string;
+  llmModel: string;
+  startedAt: string;
+  endedAt: string | null;
+  summary: string | null;
+}
+
+export interface SessionListItem {
+  id: string;
+  startedAt: string;
+  endedAt: string | null;
+  llmModel: string;
+  messageCount: number;
+  firstUserText: string | null;
+}
+
+export type Role = "user" | "tutor" | "system";
+
+export interface Message {
+  id: string;
+  sessionId: string;
+  seq: number;
+  role: Role;
+  text: string;
+  audioPath: string | null;
+  sttEngine: string | null;
+  sttAvgConfidence: number | null;
+  latencyMs: number | null;
+  analysisStatus: "none" | "pending" | "done" | "failed";
+  createdAt: string;
+}
+
+/** Streamed during a turn (Rust `TurnEvent`). */
+export type TurnEvent =
+  | { type: "userMessage"; message: Message }
+  | { type: "tutorDelta"; text: string }
+  | { type: "turnDone"; message: Message };
+
 export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
+  listLlmModels: () => invoke<ModelInfo[]>("list_llm_models"),
+
+  getProfile: () => invoke<Profile>("get_profile"),
+  updateProfile: (nativeLang: string, cefrLevel: CefrLevel) =>
+    invoke<Profile>("update_profile", { nativeLang, cefrLevel }),
+
+  startSession: () => invoke<Session>("start_session"),
+  endSession: (sessionId: string) => invoke<Session>("end_session", { sessionId }),
+  listSessions: () => invoke<SessionListItem[]>("list_sessions"),
+  getSessionMessages: (sessionId: string) =>
+    invoke<Message[]>("get_session_messages", { sessionId }),
+
+  /** Resolves with the saved tutor message once the reply is complete. */
+  sendTextMessage: (sessionId: string, text: string, onEvent: (e: TurnEvent) => void) => {
+    const channel = new Channel<TurnEvent>();
+    channel.onmessage = onEvent;
+    return invoke<Message>("send_text_message", { sessionId, text, onEvent: channel });
+  },
 };

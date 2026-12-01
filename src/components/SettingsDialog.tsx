@@ -1,0 +1,208 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  api,
+  CEFR_LEVELS,
+  errorMessage,
+  type AppInfo,
+  type CefrLevel,
+  type ModelInfo,
+  type Profile,
+  type Settings,
+} from "../lib/ipc";
+import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
+
+interface Props {
+  settings: Settings;
+  profile: Profile;
+  onSettingsChange: (s: Settings) => void;
+  onProfileChange: (p: Profile) => void;
+  onClose: () => void;
+}
+
+export function SettingsDialog({
+  settings,
+  profile,
+  onSettingsChange,
+  onProfileChange,
+  onClose,
+}: Props) {
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [info, setInfo] = useState<AppInfo | null>(null);
+
+  const fetchModels = useCallback(() => {
+    return api
+      .listLlmModels()
+      .then((m) => {
+        setModels(m);
+        setModelsError(null);
+      })
+      .catch((e: unknown) => {
+        setModels(null);
+        setModelsError(errorMessage(e));
+      });
+  }, []);
+
+  const loadModels = useCallback(() => {
+    setModels(null); // show "Loading…" while refreshing
+    setModelsError(null);
+    void fetchModels();
+  }, [fetchModels]);
+
+  useEffect(() => {
+    void fetchModels();
+    api
+      .getAppInfo()
+      .then(setInfo)
+      .catch(() => {});
+  }, [fetchModels]);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function saveModel(model: string) {
+    setSaveError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, llm: { ...settings.llm, model } }));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
+  async function saveProfile(nativeLang: string, cefrLevel: CefrLevel) {
+    setSaveError(null);
+    try {
+      onProfileChange(await api.updateProfile(nativeLang, cefrLevel));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-10 flex items-center justify-center bg-slate-900/30 p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="w-full max-w-lg space-y-6 rounded-xl bg-white p-6 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h2 id="settings-title" className="text-lg font-semibold">
+            Settings
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
+          >
+            Close
+          </button>
+        </div>
+
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label htmlFor="model" className="text-sm font-medium">
+              Tutor model (Ollama)
+            </label>
+            <button
+              type="button"
+              onClick={loadModels}
+              className="text-xs text-indigo-600 hover:underline"
+            >
+              Refresh
+            </button>
+          </div>
+          {modelsError ? (
+            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              {modelsError}
+            </p>
+          ) : models === null ? (
+            <p className="text-sm text-slate-500">Loading models…</p>
+          ) : models.length === 0 ? (
+            <p className="text-sm text-slate-600">
+              No chat models found. Pull one first, for example{" "}
+              <code className="rounded bg-slate-100 px-1">ollama pull gemma3:4b</code>.
+            </p>
+          ) : (
+            <select
+              id="model"
+              value={settings.llm.model ?? ""}
+              onChange={(e) => void saveModel(e.target.value)}
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="" disabled>
+                Choose a model…
+              </option>
+              {models.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {m.name}
+                  {m.parameterSize ? ` (${m.parameterSize})` : ""}
+                </option>
+              ))}
+              {settings.llm.model && !models.some((m) => m.name === settings.llm.model) && (
+                <option value={settings.llm.model}>{settings.llm.model} (not installed)</option>
+              )}
+            </select>
+          )}
+          <p className="text-xs text-slate-500">
+            Smaller models reply faster. New conversations use the selected model.
+          </p>
+        </section>
+
+        <section className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <label htmlFor="cefr" className="text-sm font-medium">
+              Your English level
+            </label>
+            <select
+              id="cefr"
+              value={profile.cefrLevel}
+              onChange={(e) => void saveProfile(profile.nativeLang, e.target.value as CefrLevel)}
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            >
+              {CEFR_LEVELS.map((l) => (
+                <option key={l} value={l}>
+                  {CEFR_DESCRIPTIONS[l]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="native" className="text-sm font-medium">
+              Your native language
+            </label>
+            <select
+              id="native"
+              value={profile.nativeLang}
+              onChange={(e) => void saveProfile(e.target.value, profile.cefrLevel)}
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            >
+              {NATIVE_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
+
+        {saveError && <p className="text-sm text-red-700">{saveError}</p>}
+
+        {info && (
+          <footer className="border-t border-slate-100 pt-4 text-xs text-slate-500">
+            Yappa {info.version} · data in{" "}
+            <span className="font-mono break-all">{info.dataDir}</span>
+          </footer>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,58 +1,200 @@
-import { useEffect, useState } from "react";
-import { api, errorMessage, type AppInfo } from "./lib/ipc";
+import { useCallback, useEffect, useState } from "react";
+import { ChatView } from "./components/ChatView";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { Sidebar } from "./components/Sidebar";
+import {
+  api,
+  errorMessage,
+  type Profile,
+  type Session,
+  type SessionListItem,
+  type Settings,
+} from "./lib/ipc";
 
 function App() {
-  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [sessions, setSessions] = useState<SessionListItem[]>([]);
+  const [active, setActive] = useState<Session | null>(null);
+  const [activeModel, setActiveModel] = useState<string>("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const refreshSessions = useCallback(() => {
     api
-      .getAppInfo()
-      .then(setInfo)
+      .listSessions()
+      .then(setSessions)
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
 
-  return (
-    <main className="flex h-full items-center justify-center bg-slate-50 p-8 text-slate-900">
-      <div className="w-full max-w-xl space-y-6">
-        <header>
-          <h1 className="text-4xl font-semibold">Hello 👋</h1>
-          <p className="mt-2 text-slate-600">
-            Yappa is set up. Conversations with your tutor are coming in the next milestone.
-          </p>
-        </header>
+  useEffect(() => {
+    Promise.all([api.getSettings(), api.getProfile(), api.listSessions()])
+      .then(([s, p, list]) => {
+        setSettings(s);
+        setProfile(p);
+        setSessions(list);
+        if (!s.llm.model) setSettingsOpen(true); // first run: pick a model
+      })
+      .catch((e: unknown) => setError(errorMessage(e)));
+  }, []);
 
+  async function newConversation() {
+    setError(null);
+    try {
+      // Reuse the current conversation if nothing has been said yet.
+      const current = sessions.find((s) => s.id === active?.id);
+      if (active && current && current.messageCount === 0) return;
+      if (active && !active.endedAt) await api.endSession(active.id);
+      const session = await api.startSession();
+      setActive(session);
+      setActiveModel(session.llmModel);
+      refreshSessions();
+    } catch (e) {
+      setError(errorMessage(e));
+      if (!settings?.llm.model) setSettingsOpen(true);
+    }
+  }
+
+  function selectSession(id: string) {
+    const item = sessions.find((s) => s.id === id);
+    if (!item) return;
+    setError(null);
+    setActive({
+      id: item.id,
+      profileId: profile?.id ?? "",
+      targetLang: profile?.targetLang ?? "en",
+      scenario: null,
+      llmProvider: settings?.engines.llm ?? "",
+      llmModel: item.llmModel,
+      startedAt: item.startedAt,
+      endedAt: item.endedAt,
+      summary: null,
+    });
+    setActiveModel(item.llmModel);
+  }
+
+  return (
+    <div className="flex h-full bg-slate-50 text-slate-900">
+      <Sidebar
+        sessions={sessions}
+        activeId={active?.id ?? null}
+        onSelect={selectSession}
+        onNew={() => void newConversation()}
+        onOpenSettings={() => setSettingsOpen(true)}
+        busy={busy}
+      />
+
+      <main className="flex min-w-0 flex-1 flex-col">
         {error && (
-          <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <p className="m-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
             {error}
           </p>
         )}
-
-        {info && (
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
-            <Row label="Version" value={info.version} />
-            <Row label="Database" value={info.dbPath} mono />
-            <Row
-              label="Learner"
-              value={`${info.profile.displayName} · ${info.profile.targetLang} · ${info.profile.cefrLevel}`}
-            />
-            <Row
-              label="Engines"
-              value={`LLM ${info.engines.llm} · STT ${info.engines.stt} · TTS ${info.engines.tts}`}
-            />
-          </dl>
+        {active && !active.endedAt ? (
+          <ChatView
+            key={active.id}
+            sessionId={active.id}
+            model={activeModel}
+            onTurnDone={refreshSessions}
+            onBusyChange={setBusy}
+          />
+        ) : active ? (
+          <EndedSession sessionId={active.id} onNew={() => void newConversation()} />
+        ) : (
+          <Welcome
+            hasModel={!!settings?.llm.model}
+            onNew={() => void newConversation()}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         )}
-      </div>
-    </main>
+      </main>
+
+      {settingsOpen && settings && profile && (
+        <SettingsDialog
+          settings={settings}
+          profile={profile}
+          onSettingsChange={setSettings}
+          onProfileChange={setProfile}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Welcome({
+  hasModel,
+  onNew,
+  onOpenSettings,
+}: {
+  hasModel: boolean;
+  onNew: () => void;
+  onOpenSettings: () => void;
+}) {
   return (
-    <>
-      <dt className="text-slate-500">{label}</dt>
-      <dd className={mono ? "font-mono text-xs break-all" : ""}>{value}</dd>
-    </>
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+      <h1 className="text-3xl font-semibold">Ready to practice?</h1>
+      <p className="max-w-md text-slate-600">
+        Chat with a friendly tutor in English. Everything runs on your computer.
+      </p>
+      {hasModel ? (
+        <button
+          type="button"
+          onClick={onNew}
+          className="rounded-md bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500"
+        >
+          Start a conversation
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="rounded-md bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500"
+        >
+          Choose a tutor model
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Read-only transcript of a finished conversation. */
+function EndedSession({ sessionId, onNew }: { sessionId: string; onNew: () => void }) {
+  const [messages, setMessages] = useState<{ id: string; role: string; text: string }[]>([]);
+  useEffect(() => {
+    api
+      .getSessionMessages(sessionId)
+      .then(setMessages)
+      .catch(() => setMessages([]));
+  }, [sessionId]);
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="mx-auto flex max-w-2xl flex-col gap-3">
+          {messages.map((m) => (
+            <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : ""}`}>
+              <div
+                className={`max-w-[80%] rounded-2xl px-4 py-2 text-[15px] whitespace-pre-wrap ${
+                  m.role === "user"
+                    ? "bg-indigo-600/80 text-white"
+                    : "border border-slate-200 bg-white"
+                }`}
+              >
+                {m.text}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="border-t border-slate-200 bg-white px-6 py-4 text-center text-sm text-slate-600">
+        This conversation has ended.{" "}
+        <button type="button" onClick={onNew} className="text-indigo-600 hover:underline">
+          Start a new one
+        </button>
+      </div>
+    </div>
   );
 }
 
