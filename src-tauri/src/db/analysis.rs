@@ -25,6 +25,35 @@ struct MessageContext {
     analysis_status: AnalysisStatus,
 }
 
+/// Everything needed to analyze one user message.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct AnalysisInput {
+    pub message_id: String,
+    pub session_id: String,
+    pub profile_id: String,
+    pub target_lang: String,
+    /// The session's model; analysis uses the same one as the conversation.
+    pub llm_model: String,
+    pub text: String,
+    /// The tutor message just before this one, as context.
+    pub tutor_context: Option<String>,
+}
+
+pub async fn load_input(pool: &SqlitePool, message_id: &str) -> AppResult<AnalysisInput> {
+    let input = sqlx::query_as::<_, AnalysisInput>(
+        "SELECT m.id AS message_id, m.session_id, s.profile_id, s.target_lang, s.llm_model, m.text, \
+           (SELECT t.text FROM messages t \
+              WHERE t.session_id = m.session_id AND t.seq < m.seq AND t.role = 'tutor' \
+              ORDER BY t.seq DESC LIMIT 1) AS tutor_context \
+         FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?",
+    )
+    .bind(message_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("message".into()))?;
+    Ok(input)
+}
+
 /// Save the analysis of a user message and mark it `done`.
 ///
 /// Returns `false` (and writes nothing) if the message was already `done`,
@@ -180,6 +209,7 @@ pub async fn known_patterns(
 }
 
 /// A saved correction, for the corrections panel (M4.6).
+#[allow(dead_code)] // read by the corrections panel (M4.6)
 #[derive(Debug, Clone, PartialEq, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionRow {
@@ -195,6 +225,7 @@ pub struct CorrectionRow {
 }
 
 /// Corrections of one message, in the order the model gave them.
+#[allow(dead_code)] // read by the corrections panel (M4.6)
 pub async fn corrections_for_message(
     pool: &SqlitePool,
     message_id: &str,
@@ -405,6 +436,28 @@ mod tests {
         assert!(corrections_for_message(&pool, &m).await.unwrap().is_empty());
         let msgs = messages::list(&pool, &s.id).await.unwrap();
         assert_eq!(msgs[0].analysis_status, AnalysisStatus::None);
+    }
+
+    #[tokio::test]
+    async fn load_input_includes_previous_tutor_message() {
+        let (pool, s) = sessions::tests::setup().await;
+        let first = user_message(&pool, &s, "hello").await;
+        messages::append(
+            &pool,
+            NewMessage::text(&s.id, Role::Tutor, "Hi! How was your day?"),
+        )
+        .await
+        .unwrap();
+        let second = user_message(&pool, &s, "It was good").await;
+
+        let a = load_input(&pool, &first).await.unwrap();
+        assert_eq!((a.text.as_str(), a.tutor_context), ("hello", None));
+        let b = load_input(&pool, &second).await.unwrap();
+        assert_eq!(b.tutor_context.as_deref(), Some("Hi! How was your day?"));
+        assert_eq!(
+            (b.target_lang.as_str(), b.llm_model.as_str()),
+            ("en", "stub")
+        );
     }
 
     #[tokio::test]

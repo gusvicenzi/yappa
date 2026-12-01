@@ -59,6 +59,8 @@ pub struct NewMessage<'a> {
     pub stt_engine: Option<&'a str>,
     pub stt_avg_confidence: Option<f64>,
     pub latency_ms: Option<i64>,
+    /// `Pending` queues a user message for correction analysis.
+    pub analysis_status: AnalysisStatus,
 }
 
 impl<'a> NewMessage<'a> {
@@ -72,6 +74,7 @@ impl<'a> NewMessage<'a> {
             stt_engine: None,
             stt_avg_confidence: None,
             latency_ms: None,
+            analysis_status: AnalysisStatus::None,
         }
     }
 }
@@ -82,8 +85,8 @@ impl<'a> NewMessage<'a> {
 pub async fn append(pool: &SqlitePool, m: NewMessage<'_>) -> AppResult<Message> {
     let msg = sqlx::query_as::<_, Message>(
         "INSERT INTO messages (id, session_id, seq, role, text, audio_path, stt_engine, \
-           stt_avg_confidence, latency_ms, created_at) \
-         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? \
+           stt_avg_confidence, latency_ms, analysis_status, created_at) \
+         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ? \
            FROM messages WHERE session_id = ? \
          RETURNING *",
     )
@@ -95,6 +98,7 @@ pub async fn append(pool: &SqlitePool, m: NewMessage<'_>) -> AppResult<Message> 
     .bind(m.stt_engine)
     .bind(m.stt_avg_confidence)
     .bind(m.latency_ms)
+    .bind(m.analysis_status)
     .bind(now())
     .bind(m.session_id)
     .fetch_one(pool)
@@ -114,7 +118,6 @@ pub async fn list(pool: &SqlitePool, session_id: &str) -> AppResult<Vec<Message>
 
 /// Set a message's analysis status (`Done` is set by `db::analysis::save`
 /// together with the results).
-#[allow(dead_code)] // first used by the analysis task (M4.4)
 pub async fn set_analysis_status(
     pool: &SqlitePool,
     message_id: &str,
@@ -129,6 +132,16 @@ pub async fn set_analysis_status(
         return Err(AppError::NotFound("message".into()));
     }
     Ok(())
+}
+
+/// The oldest message waiting for analysis, if any.
+pub async fn oldest_pending_analysis(pool: &SqlitePool) -> AppResult<Option<String>> {
+    let id = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE analysis_status = 'pending' ORDER BY created_at, rowid LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(id)
 }
 
 /// A recognized word of a spoken message (`message_words` row).

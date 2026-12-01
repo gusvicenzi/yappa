@@ -15,6 +15,7 @@ use sqlx::SqlitePool;
 
 use crate::audio::capture::Recording;
 use crate::engines::Engines;
+use crate::tutor::analysis_worker::AnalysisWorker;
 use crate::tutor::speech::Speaker;
 
 pub struct AppState {
@@ -29,6 +30,8 @@ pub struct AppState {
     pub recording: Mutex<Option<Recording>>,
     /// Speaks tutor replies; owns the speaker output.
     pub speaker: Speaker,
+    /// Background correction analysis; nudge it after each turn.
+    pub analysis: AnalysisWorker,
     engines: RwLock<Engines>,
 }
 
@@ -48,6 +51,7 @@ impl AppState {
             downloads: ActiveDownloads::default(),
             recording: Mutex::new(None),
             speaker,
+            analysis: AnalysisWorker::default(),
             engines: RwLock::new(engines),
         }
     }

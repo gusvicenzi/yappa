@@ -15,7 +15,6 @@ const ANALYSIS_V1: &str = include_str!("../../prompts/analysis_v1.md");
 
 /// Version tag for the prompt, for logs and future A/B comparisons.
 pub const TUTOR_PROMPT_VERSION: &str = "tutor_system_v1";
-#[allow(dead_code)] // logged by the analysis task (M4.4)
 pub const ANALYSIS_PROMPT_VERSION: &str = "analysis_v1";
 
 /// Most of the learner's own pattern keys listed in the analysis prompt.

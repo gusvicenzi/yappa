@@ -66,6 +66,24 @@ async fn init_state(app: &tauri::AppHandle) -> AppResult<AppState> {
     ))
 }
 
+/// Run correction analysis in the background and announce each result
+/// with the global `analysis://ready` event.
+fn start_analysis_worker(app: &tauri::AppHandle, state: &AppState) {
+    let engines_app = app.clone();
+    let emit_app = app.clone();
+    let worker = state.analysis.run(
+        state.db.clone(),
+        // Read engines at use time: Settings may swap the provider.
+        move || engines_app.state::<AppState>().engines().llm,
+        move |ready| {
+            if let Err(e) = emit_app.emit("analysis://ready", ready) {
+                tracing::warn!(error = %e, "could not emit analysis://ready");
+            }
+        },
+    );
+    tauri::async_runtime::spawn(worker);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_logging();
@@ -75,6 +93,7 @@ pub fn run() {
             // `setup` is synchronous, so we block once at startup to open the
             // DB and run migrations before any command can use it.
             let state = tauri::async_runtime::block_on(init_state(app.handle()))?;
+            start_analysis_worker(app.handle(), &state);
             app.manage(state);
             menu::install(app.handle())?;
             Ok(())

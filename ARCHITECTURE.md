@@ -110,9 +110,12 @@ UI: release  ──invoke(stop_recording, channel)──►
      → bounded mpsc → TTS worker: synthesize(sentence) in order
      → playback queue (rodio Sink appends clips; plays while the next is synthesized)
   5. on stream end → DB: tutor message (text, latency_ms) → channel: TurnDone
-  6. (M4) spawn analysis task: chat_json(corrections schema) on the user text
-     → validate → DB: corrections / error_patterns / topics / vocabulary
-     → event: analysis://ready { message_id }
+  6. (M4) the user message was saved as analysis_status=pending; after the turn the
+     command nudges AnalysisWorker (one background loop, one message at a time):
+     chat_json(analysis schema) → validate → DB in one tx: corrections /
+     error_patterns / topics / vocabulary / status=done (or failed)
+     → event: analysis://ready { messageId, sessionId, status }
+     The worker also runs once at startup to finish messages left pending.
 UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels the TTS worker (CancellationToken)
 ```
 

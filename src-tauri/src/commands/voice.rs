@@ -69,7 +69,7 @@ pub async fn stop_recording(
     let engines = state.engines();
     let settings = crate::settings::load(&state.db).await?;
     let speech = super::speech::begin_reply(&app, &state, &settings);
-    orchestrator::voice_turn(
+    let result = orchestrator::voice_turn(
         &state.db,
         engines.llm.as_ref(),
         engines.stt.as_ref(),
@@ -82,7 +82,10 @@ pub async fn stop_recording(
             }
         },
     )
-    .await
+    .await;
+    // Analyze the transcript now that the reply is done (see chat.rs).
+    state.analysis.nudge();
+    result
 }
 
 /// Stop recording and throw the audio away (e.g. the button was released

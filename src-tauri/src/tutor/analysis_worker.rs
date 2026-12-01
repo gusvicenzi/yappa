@@ -1,0 +1,359 @@
+//! Runs correction analysis in the background, one message at a time.
+//!
+//! The orchestrator saves every learner message as `pending`. After a turn
+//! finishes, the command calls `AnalysisWorker::nudge()`; the worker then
+//! analyzes all `pending` messages, oldest first, and reports each result.
+//! It is also nudged once at startup, which re-runs anything left `pending`
+//! when the app last quit. Analysis waits until the tutor's reply is done,
+//! so it doesn't compete with the reply stream for the local model.
+//!
+//! Like the orchestrator, this knows nothing about Tauri: engines come from a
+//! closure and results go out through a callback.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use serde::Serialize;
+use sqlx::SqlitePool;
+use tokio::sync::Notify;
+
+use crate::db::analysis as repo;
+use crate::db::messages::{self, AnalysisStatus};
+use crate::db::profiles;
+use crate::error::AppResult;
+use crate::llm::LlmProvider;
+use crate::tutor::analysis;
+use crate::tutor::prompt::ANALYSIS_PROMPT_VERSION;
+
+/// Payload of the global `analysis://ready` event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisReady {
+    pub message_id: String,
+    pub session_id: String,
+    /// `Done` or `Failed`.
+    pub status: AnalysisStatus,
+}
+
+/// Analyze one message and save the result (marks it `done`).
+pub async fn analyze_message(
+    db: &SqlitePool,
+    llm: &dyn LlmProvider,
+    message_id: &str,
+) -> AppResult<()> {
+    let input = repo::load_input(db, message_id).await?;
+    let mut profile = profiles::get(db, &input.profile_id).await?;
+    // Analyze in the session's language, even if the profile changed since.
+    profile.target_lang = input.target_lang.clone();
+    let known = repo::known_patterns(db, &input.profile_id, &input.target_lang).await?;
+
+    let req = analysis::analysis_request(
+        &profile,
+        &input.llm_model,
+        &known,
+        input.tutor_context.as_deref(),
+        &input.text,
+    )?;
+    let result = analysis::analyze(llm, req, &input.text).await?;
+    repo::save(db, message_id, &result).await?;
+    tracing::debug!(
+        message_id,
+        corrections = result.corrections.len(),
+        prompt = ANALYSIS_PROMPT_VERSION,
+        "analysis saved"
+    );
+    Ok(())
+}
+
+/// Analyze every `pending` message, oldest first, calling `on_ready` after
+/// each one. A failure marks that message `failed` and moves on. Returns how
+/// many messages were processed.
+pub async fn process_pending(
+    db: &SqlitePool,
+    llm: &dyn LlmProvider,
+    on_ready: &impl Fn(AnalysisReady),
+) -> AppResult<usize> {
+    let mut seen = HashSet::new();
+    while let Some(id) = messages::oldest_pending_analysis(db).await? {
+        // Safety net: if a message can't leave `pending` (e.g. the DB keeps
+        // failing), stop instead of looping forever on it.
+        if !seen.insert(id.clone()) {
+            tracing::error!(message_id = %id, "message is still pending after analysis; stopping");
+            break;
+        }
+        let status = match analyze_message(db, llm, &id).await {
+            Ok(()) => AnalysisStatus::Done,
+            Err(e) => {
+                tracing::warn!(message_id = %id, error = %e, "analysis failed");
+                messages::set_analysis_status(db, &id, AnalysisStatus::Failed).await?;
+                AnalysisStatus::Failed
+            }
+        };
+        let session_id = repo::load_input(db, &id).await?.session_id;
+        on_ready(AnalysisReady {
+            message_id: id,
+            session_id,
+            status,
+        });
+    }
+    Ok(seen.len())
+}
+
+/// Handle to the background analysis loop. Cheap to clone.
+///
+/// Rust note: `Notify` is a wake-up signal between tasks. If `nudge()` is
+/// called while the worker is busy, one wake-up is stored, so the worker
+/// checks the queue again afterwards and nothing is missed.
+#[derive(Clone, Default)]
+pub struct AnalysisWorker {
+    wake: Arc<Notify>,
+}
+
+impl AnalysisWorker {
+    /// Ask the worker to look for pending messages.
+    pub fn nudge(&self) {
+        self.wake.notify_one();
+    }
+
+    /// The worker loop, to be spawned by the caller (Tauri's runtime in the
+    /// app, tokio in tests). It first processes whatever was left pending last
+    /// time, then waits for nudges. `llm` is called for each batch so a
+    /// provider changed in Settings is picked up.
+    ///
+    /// Rust note: returning `impl Future + Send + 'static` is like returning an
+    /// un-awaited Promise that owns everything it uses, so any executor can run it.
+    pub fn run<L, R>(
+        &self,
+        db: SqlitePool,
+        llm: L,
+        on_ready: R,
+    ) -> impl Future<Output = ()> + Send + 'static
+    where
+        L: Fn() -> Arc<dyn LlmProvider> + Send + 'static,
+        R: Fn(AnalysisReady) + Send + Sync + 'static,
+    {
+        let wake = self.wake.clone();
+        self.nudge();
+        async move {
+            loop {
+                wake.notified().await;
+                let provider = llm();
+                if let Err(e) = process_pending(&db, provider.as_ref(), &on_ready).await {
+                    tracing::error!(error = %e, "analysis worker error");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::db::messages::{NewMessage, Role};
+    use crate::db::sessions;
+    use crate::error::AppError;
+    use crate::llm::stub::StubLlm;
+    use crate::llm::{ChatRequest, ChatStream, ModelInfo};
+
+    async fn pending_message(pool: &SqlitePool, session_id: &str, text: &str) -> String {
+        messages::append(
+            pool,
+            NewMessage {
+                analysis_status: AnalysisStatus::Pending,
+                ..NewMessage::text(session_id, Role::User, text)
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    /// Returns a correction for "she don't" and fails on "boom".
+    struct FakeLlm;
+
+    #[async_trait]
+    impl LlmProvider for FakeLlm {
+        fn id(&self) -> &'static str {
+            "fake"
+        }
+        async fn list_models(&self) -> AppResult<Vec<ModelInfo>> {
+            Ok(vec![])
+        }
+        async fn chat_stream(&self, _req: ChatRequest) -> AppResult<ChatStream> {
+            unimplemented!()
+        }
+        async fn chat_json(
+            &self,
+            req: ChatRequest,
+            _schema: serde_json::Value,
+        ) -> AppResult<serde_json::Value> {
+            let user = &req.messages.last().unwrap().content;
+            if user.contains("boom") {
+                return Err(AppError::Engine {
+                    engine: "fake".into(),
+                    message: "model crashed".into(),
+                });
+            }
+            Ok(serde_json::json!({
+                "corrections": [{
+                    "kind": "grammar", "original": "she don't", "suggestion": "she doesn't",
+                    "explanation": "Use 'doesn't' with she.", "severity": 2,
+                    "pattern_key": "third_person_s", "pattern_description": "x"
+                }]
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn processes_pending_in_order_and_reports_each() {
+        let (pool, s) = sessions::tests::setup().await;
+        let a = pending_message(&pool, &s.id, "she don't like it").await;
+        let b = pending_message(&pool, &s.id, "boom").await;
+        // Not pending: must be left alone.
+        messages::append(&pool, NewMessage::text(&s.id, Role::User, "typed"))
+            .await
+            .unwrap();
+
+        let events = Mutex::new(Vec::new());
+        let n = process_pending(&pool, &FakeLlm, &|e| events.lock().unwrap().push(e))
+            .await
+            .unwrap();
+        assert_eq!(n, 2);
+
+        let events = events.into_inner().unwrap();
+        assert_eq!(
+            events,
+            [
+                AnalysisReady {
+                    message_id: a.clone(),
+                    session_id: s.id.clone(),
+                    status: AnalysisStatus::Done,
+                },
+                AnalysisReady {
+                    message_id: b.clone(),
+                    session_id: s.id.clone(),
+                    status: AnalysisStatus::Failed,
+                },
+            ]
+        );
+        assert_eq!(
+            repo::corrections_for_message(&pool, &a)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let statuses: Vec<AnalysisStatus> = messages::list(&pool, &s.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.analysis_status)
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                AnalysisStatus::Done,
+                AnalysisStatus::Failed,
+                AnalysisStatus::None
+            ]
+        );
+
+        // Nothing left to do.
+        assert_eq!(process_pending(&pool, &FakeLlm, &|_| {}).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn stub_llm_gives_an_empty_but_done_analysis() {
+        let (pool, s) = sessions::tests::setup().await;
+        let id = pending_message(&pool, &s.id, "hello").await;
+        analyze_message(&pool, &StubLlm, &id).await.unwrap();
+        let m = messages::list(&pool, &s.id).await.unwrap().remove(0);
+        assert_eq!(m.analysis_status, AnalysisStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn worker_runs_at_start_and_on_nudge() {
+        let (pool, s) = sessions::tests::setup().await;
+        let first = pending_message(&pool, &s.id, "she don't").await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = AnalysisWorker::default();
+        tokio::spawn(worker.run(
+            pool.clone(),
+            || Arc::new(FakeLlm) as Arc<dyn LlmProvider>,
+            move |e| {
+                let _ = tx.send(e);
+            },
+        ));
+        // Startup recovery: the leftover pending message is processed.
+        let e = rx.recv().await.unwrap();
+        assert_eq!((e.message_id, e.status), (first, AnalysisStatus::Done));
+
+        let second = pending_message(&pool, &s.id, "she don't again").await;
+        worker.nudge();
+        let e = rx.recv().await.unwrap();
+        assert_eq!(e.message_id, second);
+    }
+
+    /// Full pipeline against local Ollama: pending message → worker → DB rows.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_worker -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_worker() {
+        use crate::db::{connect_in_memory, profiles};
+        use crate::llm::ollama::OllamaProvider;
+
+        let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let pool = connect_in_memory().await.unwrap();
+        let profile = profiles::ensure_default(&pool).await.unwrap();
+        let s = sessions::create(
+            &pool,
+            sessions::NewSession {
+                profile_id: &profile.id,
+                target_lang: "en",
+                llm_provider: "ollama",
+                llm_model: &model,
+            },
+        )
+        .await
+        .unwrap();
+        messages::append(
+            &pool,
+            NewMessage::text(&s.id, Role::Tutor, "What did you do yesterday?"),
+        )
+        .await
+        .unwrap();
+        let id = pending_message(
+            &pool,
+            &s.id,
+            "Yesterday I go to the cinema and she don't like the film.",
+        )
+        .await;
+
+        let llm = OllamaProvider::new("http://localhost:11434").unwrap();
+        let events = Mutex::new(Vec::new());
+        process_pending(&pool, &llm, &|e| events.lock().unwrap().push(e))
+            .await
+            .unwrap();
+        let events = events.into_inner().unwrap();
+        assert_eq!(events[0].status, AnalysisStatus::Done, "{events:?}");
+
+        let rows = repo::corrections_for_message(&pool, &id).await.unwrap();
+        for r in &rows {
+            println!(
+                "{:?} {} -> {} [{}] {}",
+                r.pattern_key, r.original, r.suggestion, r.severity, r.explanation
+            );
+        }
+        assert!(!rows.is_empty());
+        let patterns = repo::known_patterns(&pool, &profile.id, "en")
+            .await
+            .unwrap();
+        println!("patterns: {patterns:?}");
+    }
+}

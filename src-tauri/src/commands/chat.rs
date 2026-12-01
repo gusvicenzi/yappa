@@ -21,7 +21,7 @@ pub async fn send_text_message(
     let llm = state.engines().llm;
     let settings = settings::load(&state.db).await?;
     let speech = super::speech::begin_reply(&app, &state, &settings);
-    orchestrator::text_turn(
+    let result = orchestrator::text_turn(
         &state.db,
         llm.as_ref(),
         &session_id,
@@ -35,5 +35,9 @@ pub async fn send_text_message(
             }
         },
     )
-    .await
+    .await;
+    // The learner's message (saved as pending) is analyzed now that the
+    // reply is done, even if the reply itself failed.
+    state.analysis.nudge();
+    result
 }

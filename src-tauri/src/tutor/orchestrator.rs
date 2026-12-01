@@ -11,7 +11,7 @@ use sqlx::SqlitePool;
 
 use crate::audio::capture::Captured;
 use crate::audio::resample::{WHISPER_SAMPLE_RATE, resample_mono};
-use crate::db::messages::{self, Message, NewMessage, Role};
+use crate::db::messages::{self, AnalysisStatus, Message, NewMessage, Role};
 use crate::db::profiles;
 use crate::db::sessions::{self, Session};
 use crate::error::{AppError, AppResult};
@@ -75,7 +75,15 @@ pub async fn text_turn(
     }
     let session = open_session(db, session_id).await?;
 
-    let user_msg = messages::append(db, NewMessage::text(session_id, Role::User, text)).await?;
+    // `Pending` queues it for correction analysis (run after the turn).
+    let user_msg = messages::append(
+        db,
+        NewMessage {
+            analysis_status: AnalysisStatus::Pending,
+            ..NewMessage::text(session_id, Role::User, text)
+        },
+    )
+    .await?;
     emit(TurnEvent::UserMessage {
         message: user_msg,
         words: vec![],
@@ -116,6 +124,7 @@ pub async fn voice_turn(
             stt_engine: Some(stt.id()),
             stt_avg_confidence: Some(transcript.avg_confidence as f64),
             latency_ms: Some(stt_ms),
+            analysis_status: AnalysisStatus::Pending,
             ..NewMessage::text(session_id, Role::User, text)
         },
     )

@@ -82,6 +82,9 @@ export interface SessionListItem {
 
 export type Role = "user" | "tutor" | "system";
 
+/** Rust `db::messages::AnalysisStatus`. User messages start as "pending". */
+export type AnalysisStatus = "none" | "pending" | "done" | "failed";
+
 export interface Message {
   id: string;
   sessionId: string;
@@ -92,7 +95,7 @@ export interface Message {
   sttEngine: string | null;
   sttAvgConfidence: number | null;
   latencyMs: number | null;
-  analysisStatus: "none" | "pending" | "done" | "failed";
+  analysisStatus: AnalysisStatus;
   createdAt: string;
 }
 
@@ -163,6 +166,13 @@ export interface DownloadProgress {
   id: string;
   downloaded: number;
   total: number;
+}
+
+/** Payload of the global `analysis://ready` event (Rust `AnalysisReady`). */
+export interface AnalysisReady {
+  messageId: string;
+  sessionId: string;
+  status: Extract<AnalysisStatus, "done" | "failed">;
 }
 
 export const api = {
