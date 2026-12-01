@@ -5,3 +5,5 @@ pub mod language;
 pub mod orchestrator;
 pub mod prompt;
 pub mod sanitize;
+#[allow(dead_code)] // wired into the TTS pipeline in M3.4
+pub mod sentences;

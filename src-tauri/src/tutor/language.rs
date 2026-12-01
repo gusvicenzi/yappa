@@ -9,11 +9,19 @@ pub struct LanguagePack {
     pub code: &'static str,
     /// English name used inside prompts, e.g. "English".
     pub name: &'static str,
+    /// Lowercase words that end with a `.` without ending the sentence
+    /// (used by the sentence splitter that feeds TTS).
+    pub abbreviations: &'static [&'static str],
 }
 
 pub const ENGLISH: LanguagePack = LanguagePack {
     code: "en",
     name: "English",
+    abbreviations: &[
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "mt", "vs", "etc", "e.g", "i.e",
+        "approx", "vol", "fig", "inc", "ltd", "co", "jan", "feb", "mar", "apr", "jun", "jul",
+        "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m", "u.s", "u.k",
+    ],
 };
 
 /// Target languages Yappa supports today.
