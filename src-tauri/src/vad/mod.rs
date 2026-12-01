@@ -51,6 +51,14 @@ pub struct VadSettings {
     /// Hands-free mode (M5.2): listen continuously and end each turn when
     /// the learner stops talking. Push-to-talk is used when off.
     pub hands_free: bool,
+    /// Barge-in (M5.3, hands-free only): talking over the tutor stops its
+    /// voice and starts a new turn. Off = the mic ignores the tutor's reply.
+    pub barge_in: bool,
+    /// Stricter start rule while the tutor is speaking: its own voice
+    /// coming back through the mic (echo) must not count as the learner.
+    pub barge_in_threshold: f32,
+    /// Hold-off: speech must last this long over the tutor to interrupt.
+    pub barge_in_ms: u32,
 }
 
 impl Default for VadSettings {
@@ -61,6 +69,9 @@ impl Default for VadSettings {
             min_speech_ms: 250,
             end_silence_ms: 900,
             hands_free: false,
+            barge_in: true,
+            barge_in_threshold: 0.85,
+            barge_in_ms: 400,
         }
     }
 }
@@ -75,8 +86,22 @@ impl VadSettings {
             min_speech_ms: self.min_speech_ms.clamp(FRAME_MS, 2_000),
             end_silence_ms: self.end_silence_ms.clamp(200, 5_000),
             hands_free: self.hands_free,
+            barge_in: self.barge_in,
+            barge_in_threshold: self.barge_in_threshold.clamp(start, 0.99),
+            barge_in_ms: self.barge_in_ms.clamp(FRAME_MS, 2_000),
         }
     }
+}
+
+/// How to listen to the next frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    /// The usual thresholds.
+    Normal,
+    /// The tutor is talking: speech must pass the barge-in rule.
+    OverTutor,
+    /// The tutor is talking and barge-in is off: everything is silence.
+    Muted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -110,7 +135,12 @@ impl VadMachine {
     }
 
     /// Feed one frame's probability; returns an event when the state flips.
-    pub fn update(&mut self, prob: f32) -> Option<VadEvent> {
+    pub fn update(&mut self, prob: f32, mode: Listen) -> Option<VadEvent> {
+        let prob = if mode == Listen::Muted { 0.0 } else { prob };
+        let (start_threshold, min_speech_ms) = match mode {
+            Listen::OverTutor => (self.cfg.barge_in_threshold, self.cfg.barge_in_ms),
+            _ => (self.cfg.start_threshold, self.cfg.min_speech_ms),
+        };
         if self.speaking {
             if prob < self.cfg.end_threshold {
                 self.run_ms += FRAME_MS;
@@ -122,9 +152,9 @@ impl VadMachine {
             } else {
                 self.run_ms = 0;
             }
-        } else if prob >= self.cfg.start_threshold {
+        } else if prob >= start_threshold {
             self.run_ms += FRAME_MS;
-            if self.run_ms >= self.cfg.min_speech_ms {
+            if self.run_ms >= min_speech_ms {
                 self.speaking = true;
                 self.run_ms = 0;
                 return Some(VadEvent::SpeechStart);
@@ -154,10 +184,9 @@ impl Detector {
         }
     }
 
-    /// Feed mono samples at the device rate; returns events in order.
-    /// While `muted` (e.g. the tutor is talking), every frame counts as
-    /// silence, but the model still runs so its state stays continuous.
-    pub fn push(&mut self, samples: &[f32], muted: bool) -> AppResult<Vec<VadEvent>> {
+    /// Feed mono samples at the device rate; returns events in order. The
+    /// model runs in every mode, so its state stays continuous.
+    pub fn push(&mut self, samples: &[f32], mode: Listen) -> AppResult<Vec<VadEvent>> {
         self.resampler.process(samples, &mut self.pending);
         let mut events = Vec::new();
         let mut used = 0;
@@ -165,7 +194,7 @@ impl Detector {
             let frame = &self.pending[used..used + FRAME_SAMPLES];
             used += FRAME_SAMPLES;
             let prob = self.model.probability(frame)?;
-            events.extend(self.machine.update(if muted { 0.0 } else { prob }));
+            events.extend(self.machine.update(prob, mode));
         }
         self.pending.drain(..used);
         Ok(events)
@@ -173,14 +202,14 @@ impl Detector {
 }
 
 /// Run a detector on its own thread until `chunks` closes (the recording
-/// stopped). `muted` is checked per chunk; `on_event` is called from that
+/// stopped). `mode` is checked per chunk; `on_event` is called from that
 /// thread.
 pub fn spawn_listener(
     make_model: impl FnOnce() -> AppResult<Box<dyn SpeechModel>> + Send + 'static,
     device_rate: u32,
     cfg: VadSettings,
     chunks: mpsc::Receiver<Vec<f32>>,
-    muted: impl Fn() -> bool + Send + 'static,
+    mode: impl Fn() -> Listen + Send + 'static,
     mut on_event: impl FnMut(VadEvent) + Send + 'static,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
@@ -197,7 +226,7 @@ pub fn spawn_listener(
             let mut detector = Detector::new(model, device_rate, &cfg);
             // `recv` returns Err once every sender is dropped (mic closed).
             while let Ok(chunk) = chunks.recv() {
-                match detector.push(&chunk, muted()) {
+                match detector.push(&chunk, mode()) {
                     Ok(events) => events.into_iter().for_each(&mut on_event),
                     Err(e) => {
                         tracing::warn!(error = %e, "voice detection failed");
@@ -215,7 +244,28 @@ mod tests {
     use stub::StubVad;
 
     fn feed(m: &mut VadMachine, prob: f32, frames: usize) -> Vec<VadEvent> {
-        (0..frames).filter_map(|_| m.update(prob)).collect()
+        feed_as(m, prob, frames, Listen::Normal)
+    }
+
+    fn feed_as(m: &mut VadMachine, prob: f32, frames: usize, mode: Listen) -> Vec<VadEvent> {
+        (0..frames).filter_map(|_| m.update(prob, mode)).collect()
+    }
+
+    #[test]
+    fn talking_over_the_tutor_needs_the_barge_in_rule() {
+        let cfg = VadSettings::default(); // 0.85 for 400 ms over the tutor
+        let mut m = VadMachine::new(&cfg);
+        // Echo-like 0.7 would start normal speech, but not over the tutor.
+        assert!(feed_as(&mut m, 0.7, 50, Listen::OverTutor).is_empty());
+        // 12 frames = 384 ms of clear speech: still held off.
+        assert!(feed_as(&mut m, 0.95, 12, Listen::OverTutor).is_empty());
+        assert_eq!(
+            feed_as(&mut m, 0.95, 1, Listen::OverTutor),
+            vec![VadEvent::SpeechStart]
+        );
+
+        let mut muted = VadMachine::new(&cfg);
+        assert!(feed_as(&mut muted, 1.0, 100, Listen::Muted).is_empty());
     }
 
     #[test]
@@ -250,12 +300,20 @@ mod tests {
             min_speech_ms: 0,
             end_silence_ms: 0,
             hands_free: true,
+            barge_in: true,
+            barge_in_threshold: 0.1,
+            barge_in_ms: 10_000,
         }
         .sanitized();
         assert_eq!(s.start_threshold, 0.99);
         assert!(s.end_threshold <= s.start_threshold);
         assert_eq!(s.min_speech_ms, FRAME_MS);
         assert_eq!(s.end_silence_ms, 200);
+        assert_eq!(
+            s.barge_in_threshold, s.start_threshold,
+            "never laxer than normal"
+        );
+        assert_eq!(s.barge_in_ms, 2_000);
     }
 
     #[test]
@@ -270,13 +328,13 @@ mod tests {
         let mut events = Vec::new();
         // Feed in odd-sized chunks, like a real audio callback.
         for chunk in loud.chunks(441).chain(quiet.chunks(441)) {
-            events.extend(d.push(chunk, false).unwrap());
+            events.extend(d.push(chunk, Listen::Normal).unwrap());
         }
         assert_eq!(events, vec![VadEvent::SpeechStart, VadEvent::SpeechEnd]);
 
-        // Muted (the tutor is talking): loud audio is ignored.
+        // Muted (the tutor is talking, barge-in off): loud audio is ignored.
         for chunk in loud.chunks(441) {
-            assert!(d.push(chunk, true).unwrap().is_empty());
+            assert!(d.push(chunk, Listen::Muted).unwrap().is_empty());
         }
     }
 
@@ -289,7 +347,7 @@ mod tests {
             16_000,
             VadSettings::default(),
             rx,
-            || false,
+            || Listen::Normal,
             move |e| ev_tx.send(e).unwrap(),
         )
         .unwrap();

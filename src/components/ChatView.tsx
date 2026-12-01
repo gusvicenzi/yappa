@@ -252,6 +252,7 @@ export function ChatView({
     if (!handsFree) return;
     const unlisten = listen<VadState>("vad://state", (e) => {
       const now = phaseRef.current;
+      if (e.payload.speaking && e.payload.bargeIn) setSpeaking(false); // tutor was cut off
       if (e.payload.speaking && now === "listening") setPhase("recording");
       else if (!e.payload.speaking && now === "recording") void stopRef.current();
     });
@@ -324,7 +325,8 @@ export function ChatView({
             {phase === "recording" && <StatusBubble mine text="Listening…" />}
             {phase === "listening" && !speaking && (
               <p className="py-1 text-center text-xs text-slate-400">
-                Hands-free: just start talking.
+                Hands-free: just start talking. Headphones work best, so the mic doesn't hear the
+                tutor.
               </p>
             )}
             {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}

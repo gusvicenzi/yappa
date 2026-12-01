@@ -128,7 +128,7 @@ mod tests {
         let mut d = Detector::new(model, rate, &VadSettings::default());
         let mut events = Vec::new();
         for chunk in audio.chunks(480) {
-            events.extend(d.push(chunk, false).unwrap());
+            events.extend(d.push(chunk, crate::vad::Listen::Normal).unwrap());
         }
         println!("{events:?}");
         assert_eq!(events.first(), Some(&VadEvent::SpeechStart));

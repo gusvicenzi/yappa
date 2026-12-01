@@ -66,11 +66,19 @@ export interface VadSettings {
   endSilenceMs: number;
   /** Listen continuously; the turn ends when the learner stops talking. */
   handsFree: boolean;
+  /** Hands-free: talking over the tutor stops it and starts a new turn. */
+  bargeIn: boolean;
+  /** Stricter start probability while the tutor speaks (echo). */
+  bargeInThreshold: number;
+  /** Hold-off: speech must last this long over the tutor. */
+  bargeInMs: number;
 }
 
 /** Payload of the global `vad://state` event. */
 export interface VadState {
   speaking: boolean;
+  /** The learner started over the tutor, whose voice was stopped. */
+  bargeIn: boolean;
 }
 
 export interface ModelInfo {

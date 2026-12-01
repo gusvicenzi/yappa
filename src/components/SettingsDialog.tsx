@@ -86,6 +86,15 @@ export function SettingsDialog({
     }
   }
 
+  async function saveVad(vad: Settings["vad"]) {
+    setSaveError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, vad }));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
   async function saveTts(tts: Settings["tts"]) {
     setSaveError(null);
     try {
@@ -193,6 +202,21 @@ export function SettingsDialog({
             Notices when you start and stop talking. Needed for hands-free mode.
           </p>
           <SpeechModelPicker kind="vad" selected="silero-vad" onSelect={() => {}} />
+          <label className="flex items-start gap-2 pt-1 text-sm">
+            <input
+              type="checkbox"
+              checked={settings.vad.bargeIn}
+              onChange={(e) => void saveVad({ ...settings.vad, bargeIn: e.target.checked })}
+              className="mt-0.5 accent-indigo-600"
+            />
+            <span>
+              Let me interrupt the tutor (hands-free)
+              <span className="block text-xs text-slate-500">
+                Start talking while the tutor speaks and it stops to listen. Use headphones: with
+                speakers, the mic can hear the tutor and cut it off. Turn this off if that happens.
+              </span>
+            </span>
+          </label>
         </section>
 
         <section className="space-y-2">

@@ -160,12 +160,23 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 
 **Hands-free mode (M5.2).** Turning on `vad.handsFree` (the toggle in the conversation header) switches the talk button for a hands-free loop. The UI drives the loop and reuses the push-to-talk commands:
 1. When the conversation is idle, the UI calls `start_recording(handsFree: true)`. This requires the Silero model. The mic opens with a capture **gate** (`Arc<AtomicBool>`): until voice detection fires `SpeechStart`, the capture buffer keeps only the last `PREROLL` (1 s). Waiting silently therefore never fills the 60 s cap, and Whisper doesn't get long silence. The pre-roll keeps the first word, which begins before detection fires.
-2. While `Speaker::is_speaking()` is true, the VAD is **muted**: frames count as silence, so the tutor's reply coming out of the speakers can't start a turn. That covers audio still queued or playing, and a reply still being synthesized (a worker counter, so the gaps between sentences count). M5.3 replaces this mute with barge-in.
+2. While `Speaker::is_speaking()` is true, the tutor is talking. That covers audio still queued or playing, and a reply still being synthesized (a worker counter, so the gaps between sentences count). The VAD then listens in a stricter mode, because the tutor's own voice can leak back into the mic (see barge-in below).
 3. `vad://state { speaking: false }` after speech makes the UI call `stop_recording`, and the turn runs exactly like push-to-talk, including `analysis.nudge()`. Then the UI is idle again, so it listens again.
 - "Send now" ends a turn by hand when background noise keeps it from ending on its own.
 - Typing while the mic waits cancels the listen first.
 - If `start_recording` fails, the UI turns hands-free off instead of retrying in a loop.
 - The waiting state (`listening`) doesn't count as busy.
+
+**Barge-in (M5.3).** In hands-free mode the mic stays open while the tutor speaks. The listener checks the speaker for every chunk and chooses a `Listen` mode:
+- `Normal`: the tutor is silent.
+- `OverTutor`: the tutor is talking and `vad.bargeIn` is on (default). Speech must pass a stricter rule: probability ≥ `bargeInThreshold` (0.85, never laxer than the normal start) for the hold-off `bargeInMs` (400 ms), because echo from speakers usually scores lower and in shorter bursts.
+- `Muted`: the tutor is talking and barge-in is off. Every frame counts as silence (the M5.2 behavior).
+
+When `SpeechStart` fires while the tutor is speaking, the VAD thread calls `speaker.stop()` (TTS cancelled, queue cleared), arms the gate and emits `vad://state { speaking: true, bargeIn: true }`. The turn then continues like any hands-free turn. Echo is the main risk, so the UI recommends headphones, and Settings explains the barge-in option and when to turn it off.
+
+Limits:
+- The mic re-opens once `stop_recording` returns, which is when the reply text is complete. If the first sentence starts playing while the LLM is still streaming, it can't be interrupted. Replies are 1–3 sentences, so this window is short.
+- With speakers, the 1 s pre-roll kept at a barge-in may contain the end of the tutor's sentence.
 
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 

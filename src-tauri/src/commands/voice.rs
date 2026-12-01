@@ -13,7 +13,7 @@ use crate::state::AppState;
 use crate::stt::whisper;
 use crate::tutor::orchestrator::{self, TurnEvent};
 use crate::tutor::speech::SentenceSink;
-use crate::vad::{self, VadEvent, silero::SileroVad};
+use crate::vad::{self, Listen, VadEvent, silero::SileroVad};
 
 /// Payload of the global `audio://level` event (mic meter).
 #[derive(Clone, Serialize)]
@@ -22,9 +22,12 @@ struct Level {
 }
 
 /// Payload of the global `vad://state` event: is the learner speaking?
+/// `barge_in` is set when they started over the tutor, which was stopped.
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct VadState {
     speaking: bool,
+    barge_in: bool,
 }
 
 /// Start recording. Fails fast if the speech model isn't downloaded yet, so
@@ -33,8 +36,9 @@ struct VadState {
 /// - Push-to-talk (`hands_free = false`): the tutor stops talking and
 ///   everything is recorded until `stop_recording`.
 /// - Hands-free: the mic opens right away but keeps only a short pre-roll
-///   until voice detection hears the learner (and it ignores the tutor's own
-///   voice while a reply is playing). The UI ends the turn with
+///   until voice detection hears the learner. While a reply is playing, the
+///   learner can barge in (stricter threshold, then the tutor stops), or the
+///   mic is ignored if barge-in is off. The UI ends the turn with
 ///   `stop_recording` when `vad://state` reports `speaking: false`.
 #[tauri::command]
 pub async fn start_recording(
@@ -84,20 +88,38 @@ pub async fn start_recording(
         gate.clone(),
     )?;
     if let Some(path) = vad_model {
-        let speaker_app = app.clone();
+        let barge_in = settings.vad.barge_in;
+        let mode_app = app.clone();
         vad::spawn_listener(
             move || Ok(Box::new(SileroVad::load(&path)?) as Box<dyn vad::SpeechModel>),
             recording.sample_rate(),
             settings.vad.clone(),
             chunks,
-            // Hands-free must not hear the tutor's reply as the learner.
-            move || hands_free && speaker_app.state::<AppState>().speaker.is_speaking(),
+            // Hands-free keeps the mic open while the tutor talks; its own
+            // voice may leak back in, so either use the stricter barge-in
+            // rule or ignore the mic until it's done.
+            move || {
+                let tutor = hands_free && mode_app.state::<AppState>().speaker.is_speaking();
+                match (tutor, barge_in) {
+                    (false, _) => Listen::Normal,
+                    (true, true) => Listen::OverTutor,
+                    (true, false) => Listen::Muted,
+                }
+            },
             move |event| {
                 let speaking = event == VadEvent::SpeechStart;
+                let mut barge_in = false;
                 if speaking && let Some(gate) = &gate {
+                    // Barge-in: the learner talks over the tutor, who stops.
+                    let speaker = &app.state::<AppState>().speaker;
+                    if speaker.is_speaking() {
+                        speaker.stop();
+                        barge_in = true;
+                        tracing::debug!("barge-in: tutor interrupted");
+                    }
                     gate.store(true, Ordering::Relaxed); // keep the utterance
                 }
-                let _ = app.emit("vad://state", VadState { speaking });
+                let _ = app.emit("vad://state", VadState { speaking, barge_in });
             },
         )?;
     }
