@@ -2,3 +2,4 @@
 //! mono) and playback (rodio, M3).
 
 pub mod capture;
+pub mod resample;
