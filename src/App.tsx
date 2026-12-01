@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -37,6 +38,14 @@ function App() {
         if (!s.llm.model) setSettingsOpen(true); // first run: pick a model
       })
       .catch((e: unknown) => setError(errorMessage(e)));
+  }, []);
+
+  // "Yappa → Settings…" (⌘,) in the macOS menu bar.
+  useEffect(() => {
+    const unlisten = listen("menu://open-settings", () => setSettingsOpen(true));
+    return () => {
+      void unlisten.then((off) => off());
+    };
   }, []);
 
   async function newConversation() {

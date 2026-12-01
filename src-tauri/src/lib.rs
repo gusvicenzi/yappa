@@ -4,6 +4,7 @@ mod db;
 mod engines;
 mod error;
 mod llm;
+mod menu;
 mod models;
 mod settings;
 mod state;
@@ -59,8 +60,10 @@ pub fn run() {
             // DB and run migrations before any command can use it.
             let state = tauri::async_runtime::block_on(init_state(app.handle()))?;
             app.manage(state);
+            menu::install(app.handle())?;
             Ok(())
         })
+        .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::app::get_app_info,
             commands::settings::get_settings,
