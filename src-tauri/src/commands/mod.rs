@@ -11,4 +11,5 @@ pub mod models;
 pub mod profile;
 pub mod sessions;
 pub mod settings;
+pub mod speech;
 pub mod voice;

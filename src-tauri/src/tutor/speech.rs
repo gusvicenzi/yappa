@@ -1,0 +1,231 @@
+//! Speaks the tutor's reply while it streams.
+//!
+//! ```text
+//! LLM deltas ─► SentenceSplitter ─► SpeechTurn::say(sentence)
+//!                                        │ unbounded channel
+//!                                        ▼
+//!                         worker: synthesize(sentence) in order
+//!                                        │
+//!                                        ▼
+//!                         Playback queue (plays while the next
+//!                         sentence is being synthesized)
+//! ```
+//!
+//! Each turn has a `CancellationToken`; `Speaker::stop()` (Stop button, or
+//! the learner starting to talk) cancels it and silences the speakers.
+
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::audio::playback::Playback;
+use crate::error::AppError;
+use crate::tts::{TtsEngine, TtsOptions};
+use crate::tutor::sanitize;
+
+/// Where the orchestrator sends finished sentences.
+///
+/// Rust note: a trait here (instead of the concrete `SpeechTurn`) lets
+/// tests pass a simple recorder without any audio.
+pub trait SentenceSink: Send + Sync {
+    fn say(&self, sentence: &str);
+}
+
+pub type ErrorCallback = Arc<dyn Fn(AppError) + Send + Sync>;
+
+/// Owns playback and the speech turn in progress. Lives in `AppState`.
+pub struct Speaker {
+    playback: Arc<Playback>,
+    current: Mutex<Option<CancellationToken>>,
+}
+
+impl Speaker {
+    pub fn new(playback: Playback) -> Self {
+        Self {
+            playback: Arc::new(playback),
+            current: Mutex::new(None),
+        }
+    }
+
+    /// Start speaking a new reply. Anything still playing from an earlier
+    /// turn is stopped first.
+    pub fn begin_turn(
+        &self,
+        tts: Arc<dyn TtsEngine>,
+        opts: TtsOptions,
+        on_error: ErrorCallback,
+    ) -> SpeechTurn {
+        self.stop();
+        let cancel = CancellationToken::new();
+        *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
+
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(speak_worker(
+            rx,
+            tts,
+            opts,
+            self.playback.clone(),
+            cancel,
+            on_error,
+        ));
+        SpeechTurn { tx }
+    }
+
+    /// Stop talking now: cancel synthesis and clear queued audio.
+    pub fn stop(&self) {
+        if let Some(cancel) = self
+            .current
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            cancel.cancel();
+        }
+        self.playback.stop();
+    }
+
+    #[cfg(test)]
+    pub fn is_playing(&self) -> bool {
+        self.playback.is_playing()
+    }
+}
+
+/// Handle for one reply. Dropping it means "no more sentences"; the worker
+/// still finishes speaking what it already received.
+pub struct SpeechTurn {
+    tx: mpsc::UnboundedSender<String>,
+}
+
+impl SentenceSink for SpeechTurn {
+    fn say(&self, sentence: &str) {
+        let clean = sanitize::plain_text(sentence);
+        if !clean.is_empty() {
+            let _ = self.tx.send(clean);
+        }
+    }
+}
+
+async fn speak_worker(
+    mut rx: mpsc::UnboundedReceiver<String>,
+    tts: Arc<dyn TtsEngine>,
+    opts: TtsOptions,
+    playback: Arc<Playback>,
+    cancel: CancellationToken,
+    on_error: ErrorCallback,
+) {
+    loop {
+        let sentence = tokio::select! {
+            _ = cancel.cancelled() => return,
+            next = rx.recv() => match next {
+                Some(s) => s,
+                None => return, // reply finished and everything was spoken
+            },
+        };
+        let clip = tokio::select! {
+            _ = cancel.cancelled() => return,
+            clip = tts.synthesize(&sentence, &opts) => clip,
+        };
+        match clip {
+            Ok(clip) if !cancel.is_cancelled() => playback.enqueue(clip),
+            Ok(_) => return,
+            Err(e) => {
+                // Report once and give up on this reply; the text is still
+                // shown, so a TTS problem never breaks the conversation.
+                tracing::warn!(error = %e, "speech synthesis failed");
+                on_error(e);
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Collects sentences instead of speaking them.
+    #[derive(Default)]
+    pub(crate) struct Recorder(pub Mutex<Vec<String>>);
+
+    impl SentenceSink for Recorder {
+        fn say(&self, sentence: &str) {
+            self.0.lock().unwrap().push(sentence.to_string());
+        }
+    }
+
+    fn quiet_speaker() -> Speaker {
+        Speaker::new(Playback::new(Arc::new(|_| {})))
+    }
+
+    #[tokio::test]
+    async fn worker_synthesizes_in_order_and_queues_playback() {
+        let speaker = quiet_speaker();
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let e2 = errors.clone();
+        let turn = speaker.begin_turn(
+            Arc::new(crate::tts::stub::StubTts),
+            TtsOptions::default(),
+            Arc::new(move |e| e2.lock().unwrap().push(e.to_string())),
+        );
+        turn.say("Hello there.");
+        turn.say("How are you?");
+        drop(turn);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(speaker.is_playing(), "silent clips queued");
+        speaker.stop();
+        assert!(!speaker.is_playing());
+        assert!(errors.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn worker_reports_the_first_tts_error_once() {
+        use crate::tts::{AudioClip, TtsCapabilities, Voice};
+        struct Broken;
+        #[async_trait::async_trait]
+        impl TtsEngine for Broken {
+            fn id(&self) -> &'static str {
+                "broken"
+            }
+            fn capabilities(&self) -> TtsCapabilities {
+                TtsCapabilities { speed: false }
+            }
+            async fn voices(&self) -> crate::error::AppResult<Vec<Voice>> {
+                Ok(vec![])
+            }
+            async fn synthesize(
+                &self,
+                _: &str,
+                _: &TtsOptions,
+            ) -> crate::error::AppResult<AudioClip> {
+                Err(AppError::Invalid("no model".into()))
+            }
+        }
+        let speaker = quiet_speaker();
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let e2 = errors.clone();
+        let turn = speaker.begin_turn(
+            Arc::new(Broken),
+            TtsOptions::default(),
+            Arc::new(move |e| e2.lock().unwrap().push(e.to_string())),
+        );
+        for s in ["One.", "Two.", "Three."] {
+            turn.say(s);
+        }
+        drop(turn);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(errors.lock().unwrap().len(), 1);
+        assert!(!speaker.is_playing());
+    }
+
+    #[test]
+    fn speech_turn_cleans_and_skips_empty_sentences() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let turn = SpeechTurn { tx };
+        turn.say("**Great** job! 😄");
+        turn.say("  ");
+        drop(turn);
+        assert_eq!(rx.try_recv().unwrap(), "Great job!");
+        assert!(rx.try_recv().is_err());
+    }
+}

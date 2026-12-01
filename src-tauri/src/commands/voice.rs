@@ -9,6 +9,7 @@ use crate::models;
 use crate::state::AppState;
 use crate::stt::whisper;
 use crate::tutor::orchestrator::{self, TurnEvent};
+use crate::tutor::speech::SentenceSink;
 
 /// Payload of the global `audio://level` event (mic meter).
 #[derive(Clone, Serialize)]
@@ -20,6 +21,9 @@ struct Level {
 /// downloaded yet, so the learner doesn't talk into the void.
 #[tauri::command]
 pub async fn start_recording(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    // The learner is talking: the tutor stops (no talking over each other).
+    state.speaker.stop();
+
     let settings = crate::settings::load(&state.db).await?;
     if settings.engines.stt == whisper::ID
         && models::installed_path(&state.db, &state.data_dir, &settings.stt.whisper_model)
@@ -46,6 +50,7 @@ pub async fn start_recording(app: AppHandle, state: State<'_, AppState>) -> AppR
 /// `null` if no speech was recognized.
 #[tauri::command]
 pub async fn stop_recording(
+    app: AppHandle,
     state: State<'_, AppState>,
     session_id: String,
     on_event: Channel<TurnEvent>,
@@ -62,12 +67,15 @@ pub async fn stop_recording(
         .map_err(|e| AppError::Invalid(format!("recording task failed: {e}")))??;
 
     let engines = state.engines();
+    let settings = crate::settings::load(&state.db).await?;
+    let speech = super::speech::begin_reply(&app, &state, &settings);
     orchestrator::voice_turn(
         &state.db,
         engines.llm.as_ref(),
         engines.stt.as_ref(),
         &session_id,
         audio,
+        speech.as_ref().map(|s| s as &dyn SentenceSink),
         |event| {
             if let Err(e) = on_event.send(event) {
                 tracing::warn!(error = %e, "could not deliver turn event");
@@ -91,5 +99,12 @@ pub async fn cancel_recording(state: State<'_, AppState>) -> AppResult<()> {
             .await
             .ok();
     }
+    Ok(())
+}
+
+/// Stop the tutor's voice right away (the Stop button).
+#[tauri::command]
+pub async fn stop_playback(state: State<'_, AppState>) -> AppResult<()> {
+    state.speaker.stop();
     Ok(())
 }

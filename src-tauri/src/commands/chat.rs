@@ -1,27 +1,39 @@
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
 
 use crate::db::messages::Message;
 use crate::error::AppResult;
+use crate::settings;
 use crate::state::AppState;
 use crate::tutor::orchestrator::{self, TurnEvent};
+use crate::tutor::speech::SentenceSink;
 
 /// Send a typed message. Events stream over `on_event` while the reply is
 /// generated; the promise resolves with the saved tutor message.
 #[tauri::command]
 pub async fn send_text_message(
+    app: AppHandle,
     state: State<'_, AppState>,
     session_id: String,
     text: String,
     on_event: Channel<TurnEvent>,
 ) -> AppResult<Message> {
     let llm = state.engines().llm;
-    orchestrator::text_turn(&state.db, llm.as_ref(), &session_id, &text, |event| {
-        // The window may have been closed mid-turn; the turn still completes
-        // and is saved, so a failed send is only worth a log line.
-        if let Err(e) = on_event.send(event) {
-            tracing::warn!(error = %e, "could not deliver turn event");
-        }
-    })
+    let settings = settings::load(&state.db).await?;
+    let speech = super::speech::begin_reply(&app, &state, &settings);
+    orchestrator::text_turn(
+        &state.db,
+        llm.as_ref(),
+        &session_id,
+        &text,
+        speech.as_ref().map(|s| s as &dyn SentenceSink),
+        |event| {
+            // The window may have been closed mid-turn; the turn still completes
+            // and is saved, so a failed send is only worth a log line.
+            if let Err(e) = on_event.send(event) {
+                tracing::warn!(error = %e, "could not deliver turn event");
+            }
+        },
+    )
     .await
 }

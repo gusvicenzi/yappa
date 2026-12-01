@@ -23,11 +23,10 @@ pub struct Settings {
 
 impl Default for EngineIds {
     fn default() -> Self {
-        // TTS stays a stub until Ollama TTS lands (M3).
         Self {
             llm: "ollama".into(),
             stt: "whisper".into(),
-            tts: "stub".into(),
+            tts: "ollama".into(),
         }
     }
 }

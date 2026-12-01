@@ -86,6 +86,7 @@ impl Playback {
         }
     }
 
+    #[cfg(test)]
     pub fn is_playing(&self) -> bool {
         self.pending.load(Ordering::SeqCst) > 0
     }

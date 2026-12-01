@@ -9,12 +9,17 @@ mod models;
 mod settings;
 mod state;
 mod stt;
-// The TTS API is defined ahead of its first caller; remove in M3.
+// Voice listing/speed get their callers with the settings UI (M3.6).
 #[allow(dead_code)]
 mod tts;
 mod tutor;
 
-use tauri::Manager;
+use std::sync::Arc;
+
+use tauri::{Emitter, Manager};
+
+use crate::audio::playback::{Playback, PlaybackState};
+use crate::tutor::speech::Speaker;
 
 use crate::engines::Engines;
 use crate::error::AppResult;
@@ -47,7 +52,20 @@ async fn init_state(app: &tauri::AppHandle) -> AppResult<AppState> {
     })?;
     tracing::info!(engines = ?engines.ids(), "engines ready");
 
-    Ok(AppState::new(data_dir, db_path, db, engines))
+    // Tell the UI when the tutor starts/stops talking (`tts://state`).
+    let handle = app.clone();
+    let playback = Playback::new(Arc::new(move |state| {
+        let playing = state == PlaybackState::Playing;
+        let _ = handle.emit("tts://state", serde_json::json!({ "playing": playing }));
+    }));
+
+    Ok(AppState::new(
+        data_dir,
+        db_path,
+        db,
+        engines,
+        Speaker::new(playback),
+    ))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -79,6 +97,7 @@ pub fn run() {
             commands::voice::start_recording,
             commands::voice::stop_recording,
             commands::voice::cancel_recording,
+            commands::voice::stop_playback,
             commands::chat::send_text_message,
             commands::models::list_models,
             commands::models::download_model,

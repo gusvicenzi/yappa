@@ -17,6 +17,9 @@ use crate::db::sessions::{self, Session};
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
 use crate::stt::{SttEngine, Word};
+use crate::tutor::language;
+use crate::tutor::sentences::SentenceSplitter;
+use crate::tutor::speech::SentenceSink;
 use crate::tutor::{prompt, sanitize};
 
 /// Longest learner message we accept (characters).
@@ -58,6 +61,7 @@ pub async fn text_turn(
     llm: &dyn LlmProvider,
     session_id: &str,
     text: &str,
+    speech: Option<&dyn SentenceSink>,
     emit: impl Fn(TurnEvent),
 ) -> AppResult<Message> {
     let text = text.trim();
@@ -76,7 +80,7 @@ pub async fn text_turn(
         message: user_msg,
         words: vec![],
     });
-    stream_reply(db, llm, &session, &emit).await
+    stream_reply(db, llm, &session, speech, &emit).await
 }
 
 /// Run a spoken turn from a finished recording. Returns `None` when no
@@ -87,6 +91,7 @@ pub async fn voice_turn(
     stt: &dyn SttEngine,
     session_id: &str,
     audio: Captured,
+    speech: Option<&dyn SentenceSink>,
     emit: impl Fn(TurnEvent),
 ) -> AppResult<Option<Message>> {
     let session = open_session(db, session_id).await?;
@@ -121,7 +126,9 @@ pub async fn voice_turn(
         words: transcript.words,
     });
 
-    stream_reply(db, llm, &session, &emit).await.map(Some)
+    stream_reply(db, llm, &session, speech, &emit)
+        .await
+        .map(Some)
 }
 
 async fn open_session(db: &SqlitePool, session_id: &str) -> AppResult<Session> {
@@ -132,12 +139,13 @@ async fn open_session(db: &SqlitePool, session_id: &str) -> AppResult<Session> {
     Ok(session)
 }
 
-/// Send the conversation so far to the LLM, stream the reply to `emit`,
-/// and save it.
+/// Send the conversation so far to the LLM, stream the reply to `emit`
+/// (and, sentence by sentence, to `speech`), and save it.
 async fn stream_reply(
     db: &SqlitePool,
     llm: &dyn LlmProvider,
     session: &Session,
+    speech: Option<&dyn SentenceSink>,
     emit: &impl Fn(TurnEvent),
 ) -> AppResult<Message> {
     let profile = profiles::get(db, &session.profile_id).await?;
@@ -151,6 +159,8 @@ async fn stream_reply(
     let started = Instant::now();
     let mut first_token_ms: Option<i64> = None;
     let mut reply = String::new();
+    let lang = language::pack(&session.target_lang).unwrap_or(language::ENGLISH);
+    let mut splitter = SentenceSplitter::new(&lang);
 
     let mut stream = llm
         .chat_stream(ChatRequest {
@@ -163,7 +173,15 @@ async fn stream_reply(
         let delta = delta?;
         first_token_ms.get_or_insert_with(|| started.elapsed().as_millis() as i64);
         reply.push_str(&delta.text);
+        if let Some(sink) = speech {
+            for sentence in splitter.push(&delta.text) {
+                sink.say(&sentence);
+            }
+        }
         emit(TurnEvent::TutorDelta { text: delta.text });
+    }
+    if let (Some(sink), Some(rest)) = (speech, splitter.finish()) {
+        sink.say(&rest);
     }
 
     // Streamed deltas are shown raw; the saved (and later spoken) reply is
@@ -225,9 +243,14 @@ mod tests {
     async fn saves_both_messages_and_streams_events() {
         let (pool, s) = setup().await;
         let events = Mutex::new(Vec::new());
-        let tutor = text_turn(&pool, &StubLlm, &s.id, "  I goes to the park  ", |e| {
-            events.lock().unwrap().push(e)
-        })
+        let tutor = text_turn(
+            &pool,
+            &StubLlm,
+            &s.id,
+            "  I goes to the park  ",
+            None,
+            |e| events.lock().unwrap().push(e),
+        )
         .await
         .unwrap();
 
@@ -256,13 +279,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reply_sentences_are_sent_to_speech_in_order() {
+        let (pool, s) = setup().await;
+        let rec = crate::tutor::speech::tests::Recorder::default();
+        text_turn(&pool, &StubLlm, &s.id, "hi", Some(&rec), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            *rec.0.lock().unwrap(),
+            ["That sounds great!", "What did you do next?"]
+        );
+    }
+
+    #[tokio::test]
     async fn rejects_empty_text_and_ended_sessions() {
         let (pool, s) = setup().await;
-        let err = text_turn(&pool, &StubLlm, &s.id, "   ", |_| {}).await;
+        let err = text_turn(&pool, &StubLlm, &s.id, "   ", None, |_| {}).await;
         assert_eq!(err.unwrap_err().kind(), "invalid");
 
         sessions::end(&pool, &s.id).await.unwrap();
-        let err = text_turn(&pool, &StubLlm, &s.id, "hello", |_| {}).await;
+        let err = text_turn(&pool, &StubLlm, &s.id, "hello", None, |_| {}).await;
         assert_eq!(err.unwrap_err().kind(), "invalid");
         assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
     }
@@ -291,7 +327,9 @@ mod tests {
             "Hi! Yesterday I goes to the park with my dog.",
             "He name is Max, he very happy.",
         ] {
-            let reply = text_turn(&pool, &llm, &s.id, text, |_| {}).await.unwrap();
+            let reply = text_turn(&pool, &llm, &s.id, text, None, |_| {})
+                .await
+                .unwrap();
             println!(
                 "> {text}\n< {} ({} ms to first token)",
                 reply.text,
@@ -319,6 +357,7 @@ mod tests {
             &StubStt,
             &s.id,
             one_second_at(48_000),
+            None,
             |e| events.lock().unwrap().push(e),
         )
         .await
@@ -367,6 +406,7 @@ mod tests {
             &Silent,
             &s.id,
             one_second_at(16_000),
+            None,
             |e| events.lock().unwrap().push(e),
         )
         .await
@@ -414,7 +454,7 @@ mod tests {
         let llm = crate::llm::ollama::OllamaProvider::new("http://localhost:11434").unwrap();
         let stt = crate::stt::whisper::WhisperStt::from_path(std::path::PathBuf::from(model));
         let events = Mutex::new(Vec::new());
-        let reply = voice_turn(&pool, &llm, &stt, &s.id, audio, |e| {
+        let reply = voice_turn(&pool, &llm, &stt, &s.id, audio, None, |e| {
             events.lock().unwrap().push(e)
         })
         .await

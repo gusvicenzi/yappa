@@ -15,6 +15,7 @@ use sqlx::SqlitePool;
 
 use crate::audio::capture::Recording;
 use crate::engines::Engines;
+use crate::tutor::speech::Speaker;
 
 pub struct AppState {
     /// `<app_data_dir>`: holds the DB, downloaded models and recordings.
@@ -26,11 +27,19 @@ pub struct AppState {
     pub downloads: ActiveDownloads,
     /// The push-to-talk recording in progress, if any.
     pub recording: Mutex<Option<Recording>>,
+    /// Speaks tutor replies; owns the speaker output.
+    pub speaker: Speaker,
     engines: RwLock<Engines>,
 }
 
 impl AppState {
-    pub fn new(data_dir: PathBuf, db_path: PathBuf, db: SqlitePool, engines: Engines) -> Self {
+    pub fn new(
+        data_dir: PathBuf,
+        db_path: PathBuf,
+        db: SqlitePool,
+        engines: Engines,
+        speaker: Speaker,
+    ) -> Self {
         Self {
             data_dir,
             db_path,
@@ -38,6 +47,7 @@ impl AppState {
             http: reqwest::Client::new(),
             downloads: ActiveDownloads::default(),
             recording: Mutex::new(None),
+            speaker,
             engines: RwLock::new(engines),
         }
     }
