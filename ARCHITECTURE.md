@@ -1,0 +1,219 @@
+# Yappa — Architecture
+
+Yappa is a desktop app for practicing spoken conversation with an AI tutor. It is a Tauri 2 shell with two halves: a thin React UI, and a Rust core that does all the heavy work (audio, STT, LLM, TTS, persistence). By default everything runs locally.
+
+```
+┌──────────────────────── React (Vite + TS + Tailwind) ────────────────────────┐
+│  ChatView · CorrectionsPanel · ProgressPage · Settings · ModelManager        │
+│        │ invoke() commands            ▲ Channel<T> streams / emit() events   │
+└────────┼──────────────────────────────┼──────────────────────────────────────┘
+         ▼                              │
+┌──────────────────────────────── Rust core (src-tauri) ───────────────────────┐
+│ commands/  ── thin #[tauri::command] wrappers, map errors to strings         │
+│     │                                                                        │
+│ tutor/     ── TurnOrchestrator: STT → LLM stream → sentence split → TTS      │
+│     │         prompts, CEFR adaptation, analysis (corrections) pipeline      │
+│     ├── llm/   trait LlmProvider   → OllamaProvider                          │
+│     ├── stt/   trait SttEngine     → WhisperStt (whisper-rs, Metal)          │
+│     ├── tts/   trait TtsEngine     → OllamaTts (/v1/audio/speech, Phonon)    │
+│     ├── audio/ capture (cpal thread + resample to 16 kHz) · playback (rodio) │
+│     ├── models/ download manager (HTTP, sha256, license gate)                │
+│     └── db/    sqlx SqlitePool, migrations, repositories                     │
+│ settings.rs  typed Settings struct, persisted in `settings` table            │
+│ state.rs     AppState held in Tauri managed state                            │
+│ error.rs     AppError (thiserror) → serialized to the UI                     │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+## Rust module layout
+
+```
+src-tauri/
+  Cargo.toml
+  tauri.conf.json
+  Info.plist                 # NSMicrophoneUsageDescription (merged by Tauri)
+  capabilities/default.json  # Tauri 2 permission set for the main window
+  migrations/0001_init.sql   # embedded with sqlx::migrate!()
+  prompts/tutor_system_v1.md # included at compile time with include_str!
+  src/
+    main.rs / lib.rs         # builder, plugin setup, command registration
+    state.rs  settings.rs  error.rs
+    commands/  mod.rs chat.rs voice.rs settings.rs models.rs progress.rs
+    llm/       mod.rs (trait + types) ollama.rs stub.rs
+    stt/       mod.rs whisper.rs stub.rs
+    tts/       mod.rs ollama.rs stub.rs
+    audio/     mod.rs capture.rs playback.rs resample.rs
+    tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs
+    models/    mod.rs registry.rs download.rs
+    db/        mod.rs repo/{profiles,sessions,messages,analysis,progress}.rs
+```
+
+**Rust notes for a TS developer**
+- `mod.rs` is like `index.ts`: it declares the module and re-exports its public items.
+- The `commands/` functions stay thin, like Express route handlers. Logic lives in `tutor/` and the engine modules, so it can be unit-tested without Tauri.
+- Errors use `thiserror` for one `AppError` enum. The `?` operator is like `await`-and-rethrow. Tauri commands must return a `Result<T, E>` where `E: Serialize`, so `AppError` serializes to `{ kind, message }`.
+
+## Engine traits
+
+The engines are chosen at runtime from settings, so they are stored as trait objects (`Arc<dyn LlmProvider>`). Native `async fn` in traits does not yet work with `dyn` (it isn't "object safe"), so we use the `async-trait` crate, which boxes the futures for us. Streams are returned as `BoxStream` from the `futures` crate. It's the Rust equivalent of returning an `AsyncIterable<T>`.
+
+```rust
+#[async_trait]
+pub trait LlmProvider: Send + Sync {
+    fn id(&self) -> &'static str;                        // "ollama"
+    async fn list_models(&self) -> Result<Vec<ModelInfo>>;
+    async fn chat_stream(&self, req: ChatRequest)
+        -> Result<BoxStream<'static, Result<ChatDelta>>>; // token deltas
+    async fn chat_json(&self, req: ChatRequest, schema: serde_json::Value)
+        -> Result<serde_json::Value>;                     // structured output (M4)
+}
+
+#[async_trait]
+pub trait SttEngine: Send + Sync {
+    fn id(&self) -> &'static str;
+    async fn transcribe(&self, pcm_16k_mono: Vec<f32>, lang: &str) -> Result<Transcript>;
+}
+pub struct Transcript { text: String, words: Vec<Word>, avg_confidence: f32 }
+pub struct Word { text: String, start_ms: u32, end_ms: u32, confidence: f32 }
+
+#[async_trait]
+pub trait TtsEngine: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn capabilities(&self) -> TtsCapabilities;            // { speed: bool, voices: Vec<Voice> }
+    async fn synthesize(&self, text: &str, opts: &TtsOptions) -> Result<AudioClip>;
+}
+pub struct AudioClip { samples: Vec<f32>, sample_rate: u32 } // mono
+```
+
+- **Capability-gated options.** Ollama's Phonon only accepts `speed = 1`. `OllamaTts::capabilities()` reports `speed: false`, so the UI hides the speed slider for it. Engines added later (Kokoro, Piper) can set `speed: true`. We do no DSP time-stretching.
+- Each module has a `Stub*` implementation (it returns canned text, a silent clip, or a fixed transcript). M0 wires these in, and tests use them.
+- `EngineRegistry` (in `state.rs`) builds the active `Arc<dyn …>` for each kind from `Settings`, and rebuilds it when settings change.
+
+## Language-agnostic design
+
+- Every learner-facing row carries `target_lang` (BCP-47 such as `en`, `es`).
+- `tutor/language.rs` defines a `LanguagePack { code, display_name, whisper_model_suffix, sentence_rules, default_voice }`. English is the only pack for now. Adding a language means adding a pack and a prompt variant. No schema change is needed.
+- The tutor prompt is a template with `{{target_language}}`, `{{native_language}}`, `{{cefr_level}}` placeholders. English-only Whisper models (`*.en`) are chosen only when `target_lang == "en"`.
+
+## Data flow: one voice turn (M3 end state)
+
+```
+UI: hold PTT ──invoke(start_recording)──► audio::capture (dedicated thread, cpal)
+UI: release  ──invoke(stop_recording, channel)──►
+  1. capture → Vec<f32> at device rate → resample to 16 kHz mono (rubato)
+  2. SttEngine::transcribe (tokio spawn_blocking; whisper is CPU/GPU bound)
+     → channel: Transcript{ text, words }        → DB: messages + message_words
+  3. LlmProvider::chat_stream(system prompt + history + user text)
+     → channel: TutorDelta(token) …
+  4. sentences::Splitter turns the token stream into complete sentences
+     → bounded mpsc → TTS worker: synthesize(sentence) in order
+     → playback queue (rodio Sink appends clips; plays while the next is synthesized)
+  5. on stream end → DB: tutor message (text, latency_ms) → channel: TurnDone
+  6. (M4) spawn analysis task: chat_json(corrections schema) on the user text
+     → validate → DB: corrections / error_patterns / topics / vocabulary
+     → event: analysis://ready { message_id }
+UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels the TTS worker (CancellationToken)
+```
+
+**Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
+
+**Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.
+
+## Frontend ↔ backend contract
+
+Tauri 2 has two push mechanisms. We use each for what it's good at:
+- **`tauri::ipc::Channel<T>`**: an ordered, per-call stream, passed as a command argument. We use it for everything tied to one request: token deltas, the transcript, turn status.
+- **`app.emit()` global events**: for app-wide state that isn't tied to one call.
+
+| Command (invoke) | Purpose | Streams back via |
+|---|---|---|
+| `get_app_info` | version, data dir, DB path (M0) | – |
+| `get_settings` / `update_settings` | typed settings | – |
+| `list_llm_models` | Ollama `/api/tags` | – |
+| `start_session` / `end_session` / `list_sessions` / `get_session_messages` | conversation lifecycle | – |
+| `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
+| `start_recording` / `stop_recording(session_id, channel)` | voice turn (M2+) | `Channel<TurnEvent>` |
+| `stop_playback` | interrupt TTS | – |
+| `list_models` / `download_model(id)` / `delete_model(id)` | model manager | event `models://progress` |
+| `get_message_analysis(message_id)` / `get_progress_summary` | M4 | – |
+| `run_hardware_check` | M5 presets | – |
+
+`TurnEvent` is a tagged enum: `Transcript{…}`, `TutorDelta{text}`, `TutorSentence{idx,text}`, `PlaybackStarted`, `PlaybackEnded`, `TurnDone{message_ids, latency_ms}`, `Error{…}`. It is serialized with `#[serde(tag = "type")]`, so on the TS side it is a discriminated union. TS types are hand-written in `src/lib/ipc.ts` for now (we could move to `specta` later).
+
+Global events: `models://progress`, `analysis://ready`, `audio://level` (mic meter, M2), `vad://state` (M5).
+
+## Persistence
+
+- `sqlx` with SQLite. The pool is created at startup at `<app_data_dir>/yappa.db` (`app.path().app_data_dir()`). It sets `foreign_keys = ON`, `journal_mode = WAL`, and `create_if_missing`.
+- Migrations live in `src-tauri/migrations/NNNN_name.sql`. `sqlx::migrate!()` embeds them in the binary and runs them on startup. Migrations are append-only: we never edit one that has shipped.
+- **Why sqlx's runtime query API and not the `query!` macros:** the macros check SQL at compile time against a live database (or a `.sqlx` offline cache). That adds build friction for contributors. We use `sqlx::query_as::<_, Row>(…)` with `#[derive(FromRow)]` structs instead, and cover queries with tests that use an in-memory DB.
+- Timestamps are ISO-8601 UTC `TEXT` (`chrono::Utc::now().to_rfc3339()`). IDs are `TEXT` UUIDv7 (time-ordered, so they sort well in indexes).
+
+### Schema (migration 0001)
+
+These are the tables from the brief, with refinements marked ★.
+
+```sql
+learner_profile(id PK, display_name, native_lang, target_lang, cefr_level, created_at)
+settings(key PK, value_json, updated_at★)
+sessions(id PK, profile_id FK, target_lang, scenario NULL, llm_provider, llm_model,
+         started_at, ended_at NULL, summary NULL)
+messages(id PK, session_id FK, seq★ INTEGER, role CHECK(user|tutor|system), text,
+         audio_path NULL, stt_engine NULL, stt_avg_confidence NULL, latency_ms NULL,
+         analysis_status★ CHECK(none|pending|done|failed) DEFAULT 'none', created_at)
+         UNIQUE(session_id, seq)
+message_words(message_id FK, idx, word, start_ms, end_ms, confidence, PK(message_id, idx))
+topics(id PK, target_lang, name, category, UNIQUE(target_lang, name))
+session_topics(session_id FK, topic_id FK, relevance REAL, PK(session_id, topic_id))
+corrections(id PK, message_id FK, kind CHECK(grammar|vocabulary|naturalness|pronunciation),
+            original, suggestion, explanation, severity CHECK(1..3)★, pattern_id FK NULL, created_at)
+error_patterns(id PK, profile_id FK, target_lang, key, description, occurrences,
+               first_seen, last_seen, status CHECK(active|improving|mastered),
+               UNIQUE(profile_id, target_lang, key))
+vocabulary(id PK, profile_id FK, target_lang, lemma, first_seen_message_id FK NULL,
+           times_used, times_misused, ease REAL DEFAULT 2.5, interval_days DEFAULT 0, due_at NULL,
+           UNIQUE(profile_id, target_lang, lemma))
+installed_models★(id PK, kind CHECK(stt|tts|vad|llm), name, file_path, size_bytes,
+                  sha256, license_id, license_accepted_at, installed_at)
+```
+
+Indexes:
+- `messages(session_id, seq)` (covered by the UNIQUE constraint)
+- `corrections(message_id)`
+- `corrections(pattern_id)`
+- `error_patterns(profile_id, status)`
+- `sessions(profile_id, started_at DESC)`
+- `vocabulary(profile_id, target_lang, due_at)`
+- `session_topics(topic_id)`
+
+Refinement rationale:
+- `seq` gives a stable message order, because two timestamps can collide.
+- `analysis_status` lets M4 retry analysis that failed or was interrupted.
+- `severity` is an integer 1–3 so it is easy to sort and aggregate.
+- The UNIQUE keys make "upsert pattern / vocab" a single `INSERT … ON CONFLICT DO UPDATE`.
+- `installed_models` backs the download manager and records when the user accepted a license.
+
+**Settings storage.** The `Settings` struct is grouped into sections: `llm`, `stt`, `tts`, `profile_defaults`, `ui`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
+
+## Models on disk
+
+```
+<app_data_dir>/
+  yappa.db
+  models/whisper/ggml-base.en.bin
+  models/vad/silero_vad.onnx            (M5)
+  audio/<session_id>/<message_id>.wav   (optional user recordings)
+```
+
+`models/registry.rs` is a static catalog. Each entry has an id, URL, size, sha256, license id/name/URL, and a short license summary. A download writes to a `*.part` file, streams progress events, verifies the sha256, then renames the file into place. Downloads are refused until the user accepts the license in the UI. Ollama-served models (the LLM and Phonon) are pulled by Ollama itself. The app shows the pull command or calls `/api/pull`, after showing the license.
+
+## Licensing watch-list
+
+| Dependency | License | Note |
+|---|---|---|
+| whisper.cpp / whisper-rs | MIT / Unlicense | OK |
+| Whisper ggml models | MIT | OK |
+| Silero VAD model | MIT | OK |
+| ONNX Runtime (via `ort`) | MIT | OK. `ort` downloads prebuilt binaries at build time. |
+| Phonon (via Ollama) | **verify** | Not bundled, since Ollama pulls it. Still show its license. |
+| Piper / Kokoro via sherpa-onnx | Apache/MIT models, **but phonemization uses espeak-ng (GPL-3)** | ⚠️ **Must be resolved before the Windows TTS milestone.** Options: a non-GPL G2P, a separate GPL process, or a dynamic-link analysis. |

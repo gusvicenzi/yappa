@@ -1,0 +1,32 @@
+# Node / Yarn 4
+node_modules/
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
+.pnp.*
+dist/
+*.tsbuildinfo
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local data, models, env
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+models/
+
+# OS / editors
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Claude local settings
+.claude/settings.local.json
