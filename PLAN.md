@@ -48,13 +48,13 @@ Facts verified on 2026-12-01:
 
 ## M2 — Voice in (push-to-talk)
 
-- [ ] **M2.1** 🔎 Add `audio::capture`: a dedicated thread owns the `cpal` input stream on the default device's native config, buffers f32 mono, and is controlled via a channel (start/stop/levels). Emit `audio://level` for a mic meter.
-- [ ] **M2.2** 🔎 Resample to 16 kHz mono with `rubato`. Unit-test it with a synthetic sine.
-- [ ] **M2.3** 🔎 macOS mic permission: `src-tauri/Info.plist` with `NSMicrophoneUsageDescription`, plus the entitlement `com.apple.security.device.audio-input` for signed builds. 🙋 Grant mic access on first prompt (in dev, macOS attributes it to your terminal app).
-- [ ] **M2.4** 🔎 Add the model registry and download manager (`models/`): catalog entries for `ggml-base.en` and `ggml-small.en` (URL, size, sha256, MIT license). Stream to `.part`, verify sha256, rename, and record in `installed_models`. Add a `models://progress` event and a license-accept dialog in the UI.
-- [ ] **M2.5** 🔎 Add `WhisperStt` (whisper-rs 0.16, `metal` feature): load the model once (lazy, cached in state), run with token timestamps in `spawn_blocking`, and merge tokens into words with start/end ms and confidence = mean token probability. Test it on a short bundled test WAV (a public-domain clip, test-only).
-- [ ] **M2.6** Add `tutor::orchestrator::voice_turn` with the `start_recording` / `stop_recording` commands. It transcribes, saves the message plus `message_words` (`stt_engine`, `stt_avg_confidence`), then reuses the text-turn LLM path.
-- [ ] **M2.7** UI: hold-to-talk button (mouse + Space key), recording indicator and level meter, and a transcript bubble with words tinted by confidence (tooltip shows the value). Add a Whisper model selector in settings.
+- [x] **M2.1** 🔎 Add `audio::capture`: a dedicated thread owns the `cpal` input stream on the default device's native config, buffers f32 mono, and is controlled via a channel (start/stop/levels). Emit `audio://level` for a mic meter.
+- [x] **M2.2** 🔎 Resample to 16 kHz mono with `rubato`. Unit-test it with a synthetic sine.
+- [x] **M2.3** 🔎 macOS mic permission: `src-tauri/Info.plist` with `NSMicrophoneUsageDescription`, plus the entitlement `com.apple.security.device.audio-input` for signed builds. 🙋 Grant mic access on first prompt (in dev, macOS attributes it to your terminal app).
+- [x] **M2.4** 🔎 Add the model registry and download manager (`models/`): catalog entries for `ggml-base.en` and `ggml-small.en` (URL, size, sha256, MIT license). Stream to `.part`, verify sha256, rename, and record in `installed_models`. Add a `models://progress` event and a license-accept dialog in the UI.
+- [x] **M2.5** 🔎 Add `WhisperStt` (whisper-rs 0.16, `metal` feature): load the model once (lazy, cached in state), run with token timestamps in `spawn_blocking`, and merge tokens into words with start/end ms and confidence = mean token probability. Test it on a short bundled test WAV (a public-domain clip, test-only).
+- [x] **M2.6** Add `tutor::orchestrator::voice_turn` with the `start_recording` / `stop_recording` commands. It transcribes, saves the message plus `message_words` (`stt_engine`, `stt_avg_confidence`), then reuses the text-turn LLM path.
+- [x] **M2.7** UI: hold-to-talk button (mouse + Space key), recording indicator and level meter, and a transcript bubble with words tinted by confidence (tooltip shows the value). Add a Whisper model selector in settings.
 
 **Try it:** hold the button and say a sentence. You see the transcript with low-confidence words highlighted, then a streamed tutor reply.
 

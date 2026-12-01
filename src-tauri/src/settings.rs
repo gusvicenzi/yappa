@@ -106,7 +106,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
     upgrade_placeholder_engines(&mut s.engines);
     if crate::models::registry::find(&s.stt.whisper_model).is_none() {
         // e.g. "base.en" from before model ids came from the catalog.
-        tracing::info!(stored = %s.stt.whisper_model, "unknown whisper model, using default");
+        tracing::debug!(stored = %s.stt.whisper_model, "unknown whisper model, using default");
         s.stt.whisper_model = SttSettings::default().whisper_model;
     }
     Ok(s)
@@ -123,7 +123,7 @@ fn upgrade_placeholder_engines(ids: &mut EngineIds) {
         (&mut ids.tts, defaults.tts),
     ] {
         if id == "stub" && default != "stub" {
-            tracing::info!(to = %default, "upgrading placeholder engine id");
+            tracing::debug!(to = %default, "upgrading placeholder engine id");
             *id = default;
         }
     }
