@@ -2,15 +2,24 @@
 //!
 //! API reference: https://github.com/ollama/ollama/blob/main/docs/api.md
 
+use std::io;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::Deserialize;
+use bytes::Bytes;
+use futures::{Stream, StreamExt, TryStreamExt};
+use serde::{Deserialize, Serialize};
+use tokio_util::codec::{FramedRead, LinesCodec};
+use tokio_util::io::StreamReader;
 
-use super::{ChatRequest, ChatStream, LlmProvider, ModelInfo};
+use super::{ChatDelta, ChatMessage, ChatRequest, ChatStream, LlmProvider, ModelInfo};
 use crate::error::{AppError, AppResult};
 
 pub const ID: &str = "ollama";
+
+/// How long Ollama keeps the model in memory after a request. A practice
+/// session has pauses between turns, so keep it warm longer than the 5m default.
+const KEEP_ALIVE: &str = "30m";
 
 pub struct OllamaProvider {
     client: reqwest::Client,
@@ -21,6 +30,9 @@ impl OllamaProvider {
     pub fn new(base_url: &str) -> AppResult<Self> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(3))
+            // Max gap between two reads. Generous because the first token can
+            // wait for a large model to load into memory.
+            .read_timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| engine_err(format!("could not create HTTP client: {e}")))?;
         Ok(Self {
@@ -68,6 +80,82 @@ pub(crate) fn engine_err(message: impl Into<String>) -> AppError {
         engine: ID.into(),
         message: message.into(),
     }
+}
+
+// ----- /api/chat (streaming NDJSON) -------------------------------------
+
+#[derive(Serialize)]
+struct ChatBody<'a> {
+    model: &'a str,
+    messages: &'a [ChatMessage],
+    stream: bool,
+    /// Disable "thinking" so reasoning never reaches the UI or TTS, and the
+    /// first token arrives sooner. Ignored by non-thinking models.
+    think: bool,
+    keep_alive: &'a str,
+    options: ChatOptions,
+}
+
+#[derive(Serialize)]
+struct ChatOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+}
+
+/// One NDJSON line. Content lines carry `message.content`; the last line has
+/// `done: true`; a mid-stream failure is a line with only `error`.
+#[derive(Deserialize)]
+struct ChatChunk {
+    message: Option<ChunkMessage>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChunkMessage {
+    #[serde(default)]
+    content: String,
+}
+
+/// Parse one line. `None` means "nothing to emit" (blank line, empty delta,
+/// or the final stats line).
+fn parse_chat_line(line: &str) -> Option<AppResult<ChatDelta>> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    match serde_json::from_str::<ChatChunk>(line) {
+        Err(e) => Some(Err(engine_err(format!("unexpected response line: {e}")))),
+        Ok(ChatChunk {
+            error: Some(error), ..
+        }) => Some(Err(engine_err(error))),
+        Ok(chunk) => {
+            let text = chunk.message.map(|m| m.content).unwrap_or_default();
+            (!text.is_empty()).then(|| Ok(ChatDelta { text }))
+        }
+    }
+}
+
+/// Turn a byte stream (HTTP body chunks, which can split a line anywhere)
+/// into a stream of deltas, one JSON line at a time.
+///
+/// Rust note: the `where` bounds say the input must be a stream of byte
+/// chunks that can move to another thread (`Send`) and owns its data
+/// (`'static`). `StreamReader` adapts it to an async reader, and
+/// `FramedRead` + `LinesCodec` split that reader into lines.
+fn decode_chat_stream<S>(bytes: S) -> ChatStream
+where
+    S: Stream<Item = io::Result<Bytes>> + Send + 'static,
+{
+    let lines = FramedRead::new(
+        StreamReader::new(bytes),
+        LinesCodec::new_with_max_length(1 << 20),
+    );
+    Box::pin(lines.filter_map(|line| async move {
+        match line {
+            Ok(line) => parse_chat_line(&line),
+            Err(e) => Some(Err(engine_err(format!("reading the stream failed: {e}")))),
+        }
+    }))
 }
 
 // ----- /api/tags ---------------------------------------------------------
@@ -135,8 +223,30 @@ impl LlmProvider for OllamaProvider {
         Ok(chat_models(tags))
     }
 
-    async fn chat_stream(&self, _req: ChatRequest) -> AppResult<ChatStream> {
-        Err(engine_err("chat is not implemented yet"))
+    async fn chat_stream(&self, req: ChatRequest) -> AppResult<ChatStream> {
+        let body = ChatBody {
+            model: &req.model,
+            messages: &req.messages,
+            stream: true,
+            think: false,
+            keep_alive: KEEP_ALIVE,
+            options: ChatOptions {
+                temperature: req.temperature,
+            },
+        };
+        let resp = self
+            .client
+            .post(self.url("/api/chat"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| self.transport_err(e))?;
+        if !resp.status().is_success() {
+            return Err(error_from_response(resp).await);
+        }
+        Ok(decode_chat_stream(
+            resp.bytes_stream().map_err(io::Error::other),
+        ))
     }
 
     async fn chat_json(
@@ -168,6 +278,66 @@ mod tests {
         assert_eq!(models[1].parameter_size.as_deref(), Some("9B"));
     }
 
+    async fn decode(chunks: &[&'static str]) -> Vec<AppResult<ChatDelta>> {
+        let bytes = futures::stream::iter(
+            chunks
+                .iter()
+                .map(|c| Ok::<_, io::Error>(Bytes::from_static(c.as_bytes())))
+                .collect::<Vec<_>>(),
+        );
+        decode_chat_stream(bytes).collect().await
+    }
+
+    #[tokio::test]
+    async fn decodes_deltas_split_across_chunks() {
+        // Recorded from Ollama 0.40, then split at awkward byte offsets.
+        let out = decode(&[
+            r#"{"model":"m","message":{"role":"assistant","content":"Hel"#,
+            r#"lo"},"done":false}
+{"model":"m","message":{"role":"assistant","content":" there"},"done":false}
+{"model":"m","message":{"role":"assistant","content":""},"done":false}
+
+{"model":"m","message":{"role":"assistant","content":"!"},"done":false}
+{"model":"m","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","eval_count":3}
+"#,
+        ])
+        .await;
+        let text: Vec<String> = out.into_iter().map(|d| d.unwrap().text).collect();
+        assert_eq!(text, ["Hello", " there", "!"]);
+    }
+
+    #[tokio::test]
+    async fn surfaces_mid_stream_errors() {
+        let out = decode(&[
+            "{\"message\":{\"content\":\"Hi\"},\"done\":false}\n",
+            "{\"error\":\"an error was encountered while running the model\"}\n",
+        ])
+        .await;
+        assert_eq!(out.len(), 2);
+        let err = out[1].as_ref().unwrap_err();
+        assert!(err.to_string().contains("running the model"));
+    }
+
+    #[test]
+    fn request_body_disables_thinking() {
+        let messages = [ChatMessage {
+            role: super::super::ChatRole::User,
+            content: "hi".into(),
+        }];
+        let body = ChatBody {
+            model: "m",
+            messages: &messages,
+            stream: true,
+            think: false,
+            keep_alive: KEEP_ALIVE,
+            options: ChatOptions { temperature: None },
+        };
+        let json = serde_json::to_value(&body).unwrap();
+        assert_eq!(json["think"], false);
+        assert_eq!(json["messages"][0]["role"], "user");
+        assert!(json["options"].get("temperature").is_none());
+    }
+
     #[tokio::test]
     async fn unreachable_server_gives_friendly_error() {
         // Port 9 ("discard") is closed on normal machines.
@@ -184,5 +354,24 @@ mod tests {
         let p = OllamaProvider::new("http://localhost:11434").unwrap();
         let models = p.list_models().await.unwrap();
         assert!(!models.is_empty());
+    }
+
+    /// Streams a short reply from the first local chat model.
+    #[tokio::test]
+    #[ignore]
+    async fn live_chat_stream() {
+        let p = OllamaProvider::new("http://localhost:11434").unwrap();
+        let model = p.list_models().await.unwrap().remove(0).name;
+        let req = ChatRequest {
+            model,
+            messages: vec![ChatMessage {
+                role: super::super::ChatRole::User,
+                content: "Reply with exactly: hello world".into(),
+            }],
+            temperature: Some(0.0),
+        };
+        let deltas: Vec<_> = p.chat_stream(req).await.unwrap().collect().await;
+        let text: String = deltas.into_iter().map(|d| d.unwrap().text).collect();
+        assert!(text.to_lowercase().contains("hello"), "{text}");
     }
 }
