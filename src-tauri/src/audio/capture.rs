@@ -40,24 +40,33 @@ impl Captured {
 pub struct Recording {
     stop_tx: mpsc::Sender<()>,
     thread: JoinHandle<AppResult<Captured>>,
+    sample_rate: u32,
 }
 
 /// Callback for the input level (RMS, 0.0..=1.0), called ~20x per second
 /// from the audio thread.
 pub type LevelCallback = Box<dyn Fn(f32) + Send + 'static>;
 
+/// Live copy of the mono audio (device rate), e.g. for voice detection.
+/// Closes when the recording stops.
+pub type Tap = mpsc::Sender<Vec<f32>>;
+
 /// Start recording from the default input device. Returns once the stream
 /// is running, or with an error (no mic, permission denied, ...).
-pub fn start(on_level: LevelCallback) -> AppResult<Recording> {
+pub fn start(on_level: LevelCallback, tap: Option<Tap>) -> AppResult<Recording> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = mpsc::channel::<AppResult<()>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<AppResult<u32>>();
 
     let thread = std::thread::Builder::new()
         .name("yappa-mic".into())
-        .spawn(move || record_thread(stop_rx, ready_tx, on_level))?;
+        .spawn(move || record_thread(stop_rx, ready_tx, on_level, tap))?;
 
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(Recording { stop_tx, thread }),
+        Ok(Ok(sample_rate)) => Ok(Recording {
+            stop_tx,
+            thread,
+            sample_rate,
+        }),
         Ok(Err(e)) => {
             let _ = thread.join();
             Err(e)
@@ -67,6 +76,11 @@ pub fn start(on_level: LevelCallback) -> AppResult<Recording> {
 }
 
 impl Recording {
+    /// The device's native sample rate (what the tap delivers).
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
     /// Stop and return everything captured so far.
     pub fn stop(self) -> AppResult<Captured> {
         let _ = self.stop_tx.send(());
@@ -83,7 +97,7 @@ struct OpenStream {
     buffer: Arc<Mutex<Vec<f32>>>,
 }
 
-fn open_default_input(on_level: LevelCallback) -> AppResult<OpenStream> {
+fn open_default_input(on_level: LevelCallback, tap: Option<Tap>) -> AppResult<OpenStream> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -110,6 +124,7 @@ fn open_default_input(on_level: LevelCallback) -> AppResult<OpenStream> {
         max_samples: sample_rate as usize * MAX_RECORDING.as_secs() as usize,
         on_level,
         last_level: Instant::now(),
+        tap,
     };
 
     let stream = match config.sample_format() {
@@ -131,12 +146,13 @@ fn open_default_input(on_level: LevelCallback) -> AppResult<OpenStream> {
 
 fn record_thread(
     stop_rx: mpsc::Receiver<()>,
-    ready_tx: mpsc::Sender<AppResult<()>>,
+    ready_tx: mpsc::Sender<AppResult<u32>>,
     on_level: LevelCallback,
+    tap: Option<Tap>,
 ) -> AppResult<Captured> {
-    let open = match open_default_input(on_level) {
+    let open = match open_default_input(on_level, tap) {
         Ok(open) => {
-            let _ = ready_tx.send(Ok(()));
+            let _ = ready_tx.send(Ok(open.sample_rate));
             open
         }
         Err(e) => {
@@ -164,6 +180,7 @@ struct Sink {
     max_samples: usize,
     on_level: LevelCallback,
     last_level: Instant,
+    tap: Option<Tap>,
 }
 
 impl Sink {
@@ -175,6 +192,11 @@ impl Sink {
         if self.last_level.elapsed() >= LEVEL_INTERVAL {
             self.last_level = Instant::now();
             (self.on_level)(rms(&mono));
+        }
+        if let Some(tap) = &self.tap
+            && tap.send(mono.clone()).is_err()
+        {
+            self.tap = None; // the listener went away
         }
         if let Ok(mut buf) = self.buffer.lock() {
             let room = self.max_samples.saturating_sub(buf.len());
@@ -263,6 +285,7 @@ mod tests {
             max_samples: 5,
             on_level: Box::new(move |v| l2.lock().unwrap().push(v)),
             last_level: Instant::now() - LEVEL_INTERVAL,
+            tap: None,
         };
         sink.push(&[0.1f32, 0.2, 0.3]);
         sink.push(&[0.4f32, 0.5, 0.6]);
@@ -274,7 +297,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_record() {
-        let rec = start(Box::new(|_| {})).unwrap();
+        let rec = start(Box::new(|_| {}), None).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         let c = rec.stop().unwrap();
         println!(

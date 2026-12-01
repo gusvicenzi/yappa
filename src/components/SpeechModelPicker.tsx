@@ -1,14 +1,22 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage, type DownloadProgress, type ModelStatus } from "../lib/ipc";
+import {
+  api,
+  errorMessage,
+  type DownloadProgress,
+  type ModelKind,
+  type ModelStatus,
+} from "../lib/ipc";
 
 interface Props {
+  /** Which catalog models to list (default: Whisper speech models). */
+  kind?: ModelKind;
   selected: string;
   onSelect: (id: string) => void;
 }
 
-/** Whisper model list: pick an installed model, or accept a license and download one. */
-export function SpeechModelPicker({ selected, onSelect }: Props) {
+/** Model list of one kind: pick an installed model, or accept a license and download one. */
+export function SpeechModelPicker({ kind = "stt", selected, onSelect }: Props) {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [licenseFor, setLicenseFor] = useState<ModelStatus | null>(null);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
@@ -18,9 +26,9 @@ export function SpeechModelPicker({ selected, onSelect }: Props) {
     () =>
       api
         .listModels()
-        .then((m) => setModels(m.filter((x) => x.kind === "stt")))
+        .then((m) => setModels(m.filter((x) => x.kind === kind)))
         .catch((e: unknown) => setError(errorMessage(e))),
-    [],
+    [kind],
   );
 
   useEffect(() => {
@@ -100,11 +108,13 @@ export function SpeechModelPicker({ selected, onSelect }: Props) {
           );
         })}
       </ul>
-      {models.length > 0 && !models.some((m) => m.id === selected && m.installed) && (
-        <p className="text-xs text-amber-700">
-          Download a speech model to use the microphone. Text chat works without one.
-        </p>
-      )}
+      {kind === "stt" &&
+        models.length > 0 &&
+        !models.some((m) => m.id === selected && m.installed) && (
+          <p className="text-xs text-amber-700">
+            Download a speech model to use the microphone. Text chat works without one.
+          </p>
+        )}
       {error && <p className="text-sm text-red-700">{error}</p>}
 
       {licenseFor && (
@@ -139,7 +149,7 @@ function LicenseDialog({
           Download {model.name}?
         </h3>
         <p className="text-sm text-slate-600">
-          {formatMb(model.sizeBytes)} will be downloaded from Hugging Face and stored on this Mac.
+          {formatMb(model.sizeBytes)} will be downloaded and stored on this Mac.
         </p>
         <div className="space-y-1 rounded-md bg-slate-50 p-3 text-sm">
           <p className="font-medium">{model.license.name}</p>
@@ -170,5 +180,6 @@ function LicenseDialog({
 }
 
 function formatMb(bytes: number): string {
-  return `${Math.round(bytes / 1_000_000)} MB`;
+  const mb = bytes / 1_000_000;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }

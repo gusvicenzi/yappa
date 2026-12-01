@@ -188,6 +188,14 @@ export function SettingsDialog({
         </section>
 
         <section className="space-y-2">
+          <h3 className="text-sm font-medium">Voice detection</h3>
+          <p className="text-xs text-slate-500">
+            Notices when you start and stop talking. Needed for hands-free mode.
+          </p>
+          <SpeechModelPicker kind="vad" selected="silero-vad" onSelect={() => {}} />
+        </section>
+
+        <section className="space-y-2">
           <h3 className="text-sm font-medium">Tutor voice</h3>
           <VoiceSettings settings={settings} onSave={saveTts} />
         </section>

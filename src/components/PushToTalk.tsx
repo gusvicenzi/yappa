@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { VadState } from "../lib/ipc";
 
 /** Recordings shorter than this are treated as accidental taps. */
 const MIN_HOLD_MS = 350;
@@ -19,6 +20,8 @@ interface Props {
  */
 export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: Props) {
   const [level, setLevel] = useState(0);
+  /** Voice detection heard speech (only when its model is installed). */
+  const [speaking, setSpeaking] = useState(false);
   const pressedAt = useRef<number | null>(null);
 
   // Keep the latest callbacks in a ref so the key listeners below don't
@@ -31,9 +34,12 @@ export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: P
   useEffect(() => {
     if (!recording) return;
     const unlisten = listen<{ level: number }>("audio://level", (e) => setLevel(e.payload.level));
+    const unlistenVad = listen<VadState>("vad://state", (e) => setSpeaking(e.payload.speaking));
     return () => {
       setLevel(0);
+      setSpeaking(false);
       void unlisten.then((off) => off());
+      void unlistenVad.then((off) => off());
     };
   }, [recording]);
 
@@ -106,7 +112,17 @@ export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: P
           style={{ width: `${Math.min(100, level * 400)}%` }}
         />
       )}
-      <span className="relative">{recording ? "Listening…" : "Hold to talk"}</span>
+      {recording && (
+        <span
+          aria-hidden
+          className={`relative h-2 w-2 rounded-full transition-colors ${
+            speaking ? "bg-white" : "bg-rose-300/50"
+          }`}
+        />
+      )}
+      <span className="relative">
+        {recording ? (speaking ? "Hearing you…" : "Listening…") : "Hold to talk"}
+      </span>
     </button>
   );
 }

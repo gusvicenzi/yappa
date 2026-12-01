@@ -11,6 +11,7 @@ mod state;
 mod stt;
 mod tts;
 mod tutor;
+mod vad;
 
 use std::sync::Arc;
 

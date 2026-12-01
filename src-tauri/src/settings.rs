@@ -12,6 +12,7 @@ use crate::db;
 use crate::engines::EngineIds;
 use crate::error::AppResult;
 use crate::tutor::patterns::PatternRule;
+use crate::vad::VadSettings;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -22,6 +23,8 @@ pub struct Settings {
     pub tts: TtsSettings,
     /// When a recurring mistake counts as improving/mastered (no UI yet).
     pub patterns: PatternRule,
+    /// Voice activity detection thresholds (M5).
+    pub vad: VadSettings,
 }
 
 impl Default for EngineIds {
@@ -104,6 +107,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "stt" => serde_json::from_str(&json).map(|v| s.stt = v),
             "tts" => serde_json::from_str(&json).map(|v| s.tts = v),
             "patterns" => serde_json::from_str(&json).map(|v| s.patterns = v),
+            "vad" => serde_json::from_str(&json).map(|v| s.vad = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -144,6 +148,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("stt", serde_json::to_string(&s.stt)?),
         ("tts", serde_json::to_string(&s.tts)?),
         ("patterns", serde_json::to_string(&s.patterns)?),
+        ("vad", serde_json::to_string(&s.vad)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;

@@ -52,6 +52,23 @@ export interface Settings {
   tts: { ollamaModel: string; voice: string | null; speed: number; autoSpeak: boolean };
   /** Rust `PatternRule`: clean turns before a pattern is improving/mastered. */
   patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
+  /** Rust `vad::VadSettings` (voice activity detection, M5). */
+  vad: VadSettings;
+}
+
+export interface VadSettings {
+  /** Probability (0..1) at which speech may start. */
+  startThreshold: number;
+  /** Probability under which a frame counts as silence while speaking. */
+  endThreshold: number;
+  minSpeechMs: number;
+  /** Silence this long ends the utterance. */
+  endSilenceMs: number;
+}
+
+/** Payload of the global `vad://state` event. */
+export interface VadState {
+  speaking: boolean;
 }
 
 export interface ModelInfo {
@@ -137,9 +154,11 @@ export interface ModelLicense {
   summary: string;
 }
 
+export type ModelKind = "stt" | "vad";
+
 export interface ModelStatus {
   id: string;
-  kind: "stt";
+  kind: ModelKind;
   name: string;
   description: string;
   languages: string[];

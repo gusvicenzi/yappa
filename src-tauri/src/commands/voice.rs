@@ -10,11 +10,18 @@ use crate::state::AppState;
 use crate::stt::whisper;
 use crate::tutor::orchestrator::{self, TurnEvent};
 use crate::tutor::speech::SentenceSink;
+use crate::vad::{self, VadEvent, silero::SileroVad};
 
 /// Payload of the global `audio://level` event (mic meter).
 #[derive(Clone, Serialize)]
 struct Level {
     level: f32,
+}
+
+/// Payload of the global `vad://state` event: is the learner speaking?
+#[derive(Clone, Serialize)]
+struct VadState {
+    speaking: bool,
 }
 
 /// Start push-to-talk recording. Fails fast if the speech model isn't
@@ -35,13 +42,34 @@ pub async fn start_recording(app: AppHandle, state: State<'_, AppState>) -> AppR
         ));
     }
 
+    // Voice detection runs only once its model is downloaded.
+    let vad_model =
+        models::installed_path(&state.db, &state.data_dir, vad::SILERO_MODEL_ID).await?;
+
     let mut slot = state.recording.lock().unwrap_or_else(|p| p.into_inner());
     if slot.is_some() {
         return Err(AppError::Invalid("already recording".into()));
     }
-    let recording = capture::start(Box::new(move |level| {
-        let _ = app.emit("audio://level", Level { level });
-    }))?;
+    let (tap, chunks) = std::sync::mpsc::channel();
+    let level_app = app.clone();
+    let recording = capture::start(
+        Box::new(move |level| {
+            let _ = level_app.emit("audio://level", Level { level });
+        }),
+        vad_model.is_some().then_some(tap),
+    )?;
+    if let Some(path) = vad_model {
+        vad::spawn_listener(
+            move || Ok(Box::new(SileroVad::load(&path)?) as Box<dyn vad::SpeechModel>),
+            recording.sample_rate(),
+            settings.vad.clone(),
+            chunks,
+            move |event| {
+                let speaking = event == VadEvent::SpeechStart;
+                let _ = app.emit("vad://state", VadState { speaking });
+            },
+        )?;
+    }
     *slot = Some(recording);
     Ok(())
 }

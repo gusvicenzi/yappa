@@ -41,6 +41,7 @@ audioadapter-buffers = "5.2"
 sha2 = "0.11"
 whisper-rs = { version = "0.16.0", features = ["metal", "tracing_backend"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
+ort = "=2.0.0-rc.15"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

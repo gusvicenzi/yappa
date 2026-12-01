@@ -44,6 +44,7 @@ src-tauri/
     tts/       mod.rs ollama.rs stub.rs
     audio/     mod.rs capture.rs playback.rs resample.rs
     tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs
+    vad/       mod.rs (SpeechModel trait, VadMachine, Detector) silero.rs stub.rs
     models/    mod.rs registry.rs download.rs
     db/        mod.rs profiles.rs sessions.rs messages.rs analysis.rs progress.rs
 ```
@@ -151,6 +152,12 @@ Typed text has no confidence data, so it is unaffected.
 
 The summary is 3–4 plain-text sentences written at the learner's level: what they talked about, one thing done well, and one or two things to practice. It is saved to `sessions.summary` and announced with `session://summary { sessionId, summary }`. A failed summary is retried on the next app start, not in a loop.
 
+**Voice activity detection (M5.1, `vad/`).** The mic capture can hand a live copy of its mono chunks (device rate) to a *tap* channel. A `yappa-vad` thread per recording owns the detector and exits when the recording stops and the channel closes:
+- `StreamResampler` (`audio/resample.rs`) brings the chunks to 16 kHz with a moving average plus linear interpolation. That is cheap and good enough for speech/silence; Whisper still gets the full-quality rubato resample of the whole clip.
+- Audio is cut into 512-sample (32 ms) frames, and `SpeechModel::probability` scores each one. `SileroVad` runs Silero v6 with ONNX Runtime (`ort`, one thread). Its inputs are the frame with 64 samples of context from the previous frame, the recurrent `state [2,1,128]`, and `sr`.
+- `VadMachine` turns probabilities into `SpeechStart` / `SpeechEnd` using hysteresis (start ≥ `startThreshold` 0.5, silence < `endThreshold` 0.35). Speech must last `minSpeechMs` (250) to count, and `endSilenceMs` (900) of silence ends it. These values are the `vad` settings section.
+- Transitions are emitted as `vad://state { speaking }`. Voice detection is used only when the Silero model is installed (catalog id `silero-vad`, kind `vad`, 2.2 MB, pinned to v6.3 on GitHub, MIT). Without it, push-to-talk works as before.
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.
@@ -229,7 +236,7 @@ Refinement rationale:
 - The UNIQUE keys make "upsert pattern / vocab" a single `INSERT … ON CONFLICT DO UPDATE`.
 - `installed_models` backs the download manager and records when the user accepted a license.
 
-**Settings storage.** The `Settings` struct is grouped into sections: `llm`, `stt`, `tts`, `profile_defaults`, `ui`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
+**Settings storage.** The `Settings` struct is grouped into sections: `engines`, `llm`, `stt`, `tts`, `patterns`, `vad`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
 
 ## Models on disk
 
@@ -250,6 +257,6 @@ Refinement rationale:
 | whisper.cpp / whisper-rs | MIT / Unlicense | OK |
 | Whisper ggml models | MIT | OK |
 | Silero VAD model | MIT | OK |
-| ONNX Runtime (via `ort`) | MIT | OK. `ort` downloads prebuilt binaries at build time. |
+| ONNX Runtime (via `ort` 2.0.0-rc.15) | MIT | OK. `ort` downloads prebuilt binaries at build time and links them statically on macOS, so there is no dylib to bundle. |
 | Phonon `phonon` tag (31M English, via Ollama) | Apache-2.0 | Verified via `/api/show`. Not bundled. ⚠️ The `phonon:40m-*` tags are CC BY-NC 4.0 (non-commercial): don't default to them. |
 | Piper / Kokoro via sherpa-onnx | Apache/MIT models, **but phonemization uses espeak-ng (GPL-3)** | ⚠️ **Must be resolved before the Windows TTS milestone.** Options: a non-GPL G2P, a separate GPL process, or a dynamic-link analysis. |

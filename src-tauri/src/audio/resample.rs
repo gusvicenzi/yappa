@@ -35,11 +35,85 @@ pub fn resample_mono(samples: &[f32], from_hz: u32, to_hz: u32) -> AppResult<Vec
     Ok(out)
 }
 
+/// Cheap streaming resampler for live audio (voice detection). Input
+/// arrives in small, odd-sized chunks, so this keeps a few samples of state
+/// between calls. A moving average (one output period wide) removes most
+/// aliasing before linear interpolation. Good enough to tell speech from
+/// silence; whole recordings for Whisper still go through `resample_mono`.
+#[derive(Debug, Clone)]
+pub struct StreamResampler {
+    /// Input samples per output sample.
+    step: f64,
+    /// Moving-average width and its recent input window.
+    width: usize,
+    window: std::collections::VecDeque<f32>,
+    /// Smoothed input not yet consumed, and the read position in it.
+    buf: Vec<f32>,
+    pos: f64,
+}
+
+impl StreamResampler {
+    pub fn new(from_hz: u32, to_hz: u32) -> Self {
+        let step = from_hz.max(1) as f64 / to_hz.max(1) as f64;
+        let width = (step.round() as usize).max(1);
+        Self {
+            step,
+            width,
+            window: std::collections::VecDeque::with_capacity(width + 1),
+            buf: Vec::new(),
+            pos: 0.0,
+        }
+    }
+
+    /// Resample `input` and append the result to `out`.
+    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        for &s in input {
+            self.window.push_back(s);
+            if self.window.len() > self.width {
+                self.window.pop_front();
+            }
+            // Summed afresh each time (the window is ~3 samples), so no
+            // rounding error builds up over a long session.
+            let sum: f32 = self.window.iter().sum();
+            self.buf.push(sum / self.window.len() as f32);
+        }
+        while self.pos + 1.0 < self.buf.len() as f64 {
+            let i = self.pos as usize;
+            let frac = (self.pos - i as f64) as f32;
+            out.push(self.buf[i] + (self.buf[i + 1] - self.buf[i]) * frac);
+            self.pos += self.step;
+        }
+        // Drop what's been read; keep the sample we interpolate from.
+        let consumed = (self.pos as usize).min(self.buf.len());
+        self.buf.drain(..consumed);
+        self.pos -= consumed as f64;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f32::consts::TAU;
 
     use super::*;
+
+    #[test]
+    fn stream_resampler_keeps_length_and_pitch_across_chunks() {
+        let input = sine(440.0, 48_000, 1.0);
+        let mut r = StreamResampler::new(48_000, 16_000);
+        let mut out = Vec::new();
+        for chunk in input.chunks(437) {
+            r.process(chunk, &mut out);
+        }
+        assert!((out.len() as i64 - 16_000).abs() <= 2, "len {}", out.len());
+        let f = freq_of(&out, 16_000);
+        assert!((f - 440.0).abs() < 5.0, "frequency {f}");
+
+        let mut same = StreamResampler::new(16_000, 16_000);
+        let mut out = Vec::new();
+        same.process(&[0.1, 0.2, 0.3], &mut out);
+        same.process(&[0.4], &mut out);
+        assert_eq!(out, vec![0.1, 0.2, 0.3]); // the last waits for its neighbour
+    }
 
     fn sine(freq: f32, rate: u32, secs: f32) -> Vec<f32> {
         let n = (rate as f32 * secs) as usize;
