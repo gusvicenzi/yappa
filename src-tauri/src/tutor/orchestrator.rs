@@ -12,7 +12,7 @@ use crate::db::messages::{self, Message, NewMessage, Role};
 use crate::db::{profiles, sessions};
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
-use crate::tutor::prompt;
+use crate::tutor::{prompt, sanitize};
 
 /// Longest learner message we accept (characters).
 pub const MAX_USER_TEXT: usize = 2_000;
@@ -97,7 +97,9 @@ pub async fn text_turn(
         emit(TurnEvent::TutorDelta { text: delta.text });
     }
 
-    let reply = reply.trim();
+    // Streamed deltas are shown raw; the saved (and later spoken) reply is
+    // cleaned of any markdown/emojis the model added despite the prompt.
+    let reply = sanitize::plain_text(&reply);
     if reply.is_empty() {
         return Err(AppError::Engine {
             engine: llm.id().into(),
@@ -107,7 +109,7 @@ pub async fn text_turn(
 
     // `latency_ms` = time to the first token: what the learner feels as the
     // tutor's reaction time.
-    let mut tutor = NewMessage::text(session_id, Role::Tutor, reply);
+    let mut tutor = NewMessage::text(session_id, Role::Tutor, &reply);
     tutor.latency_ms = first_token_ms;
     let tutor_msg = messages::append(db, tutor).await?;
     tracing::debug!(
@@ -193,6 +195,40 @@ mod tests {
         let err = text_turn(&pool, &StubLlm, &s.id, "hello", |_| {}).await;
         assert_eq!(err.unwrap_err().kind(), "invalid");
         assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
+    }
+
+    /// Full turn against a real local Ollama with the real prompt:
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_text_turn -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_text_turn() {
+        let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let profile = profiles::ensure_default(&pool).await.unwrap();
+        let s = sessions::create(
+            &pool,
+            sessions::NewSession {
+                profile_id: &profile.id,
+                target_lang: "en",
+                llm_provider: "ollama",
+                llm_model: &model,
+            },
+        )
+        .await
+        .unwrap();
+        let llm = crate::llm::ollama::OllamaProvider::new("http://localhost:11434").unwrap();
+        for text in [
+            "Hi! Yesterday I goes to the park with my dog.",
+            "He name is Max, he very happy.",
+        ] {
+            let reply = text_turn(&pool, &llm, &s.id, text, |_| {}).await.unwrap();
+            println!(
+                "> {text}\n< {} ({} ms to first token)",
+                reply.text,
+                reply.latency_ms.unwrap()
+            );
+            assert!(reply.text.contains('?'), "should end with a question");
+        }
     }
 
     #[test]

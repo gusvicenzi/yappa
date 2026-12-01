@@ -36,13 +36,13 @@ Facts verified on 2026-12-01:
 
 ## M1 — Text chat with Ollama
 
-- [ ] **M1.1** 🔎 Add `OllamaProvider::list_models` (`GET /api/tags`) and a `list_llm_models` command. Use `reqwest` with timeouts. If Ollama isn't running, return a clear "Ollama not running" error.
-- [ ] **M1.2** 🔎 Add `OllamaProvider::chat_stream` (`POST /api/chat`, NDJSON streaming, `think: false`), parsed into a `BoxStream<ChatDelta>`. Test against a recorded NDJSON fixture.
-- [ ] **M1.3** Add `prompts/tutor_system_v1.md` and `tutor/prompt.rs` (fills target/native language and CEFR). Include unit tests for the rendered prompt. The prompt covers: short replies (1–3 sentences), always ending with a question, no corrections, no markdown.
-- [ ] **M1.4** Add DB repos for sessions and messages (create session, append message with `seq`, list sessions, get messages). Add the `start_session` / `end_session` / `list_sessions` / `get_session_messages` commands.
-- [ ] **M1.5** Add `tutor::orchestrator::text_turn`. It saves the user message, builds the history, streams tokens to `Channel<TurnEvent>`, then saves the tutor message with `latency_ms`. Add the `send_text_message` command.
-- [ ] **M1.6** UI: chat view (message list, input, streaming bubble), a session sidebar, a model picker in settings, and a CEFR level selector.
-- [ ] **M1.7** Post-process the tutor output to strip any leftover markdown (`*`, `#`, list bullets) before saving/TTS. This is a safety net in case the prompt is ignored.
+- [x] **M1.1** 🔎 Add `OllamaProvider::list_models` (`GET /api/tags`) and a `list_llm_models` command. Use `reqwest` with timeouts. If Ollama isn't running, return a clear "Ollama not running" error.
+- [x] **M1.2** 🔎 Add `OllamaProvider::chat_stream` (`POST /api/chat`, NDJSON streaming, `think: false`), parsed into a `BoxStream<ChatDelta>`. Test against a recorded NDJSON fixture.
+- [x] **M1.3** Add `prompts/tutor_system_v1.md` and `tutor/prompt.rs` (fills target/native language and CEFR). Include unit tests for the rendered prompt. The prompt covers: short replies (1–3 sentences), always ending with a question, no corrections, no markdown.
+- [x] **M1.4** Add DB repos for sessions and messages (create session, append message with `seq`, list sessions, get messages). Add the `start_session` / `end_session` / `list_sessions` / `get_session_messages` commands.
+- [x] **M1.5** Add `tutor::orchestrator::text_turn`. It saves the user message, builds the history, streams tokens to `Channel<TurnEvent>`, then saves the tutor message with `latency_ms`. Add the `send_text_message` command.
+- [x] **M1.6** UI: chat view (message list, input, streaming bubble), a session sidebar, a model picker in settings, and a CEFR level selector.
+- [x] **M1.7** Post-process the tutor output to strip any leftover markdown (`*`, `#`, list bullets) before saving/TTS. This is a safety net in case the prompt is ignored.
 
 **Try it:** pick a model and type "I goes to the park yesterday". You get a streamed short reply that ends in a question. Quit, relaunch, and the conversation is still there.
 
