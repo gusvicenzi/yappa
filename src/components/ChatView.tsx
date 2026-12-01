@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, errorMessage, type Message } from "../lib/ipc";
+import { api, errorMessage, type Message, type TurnEvent } from "../lib/ipc";
+import { PushToTalk } from "./PushToTalk";
 
 interface Props {
   sessionId: string;
@@ -9,10 +10,21 @@ interface Props {
   onBusyChange: (busy: boolean) => void;
 }
 
+/** What the turn is doing right now. */
+type Phase = "idle" | "recording" | "transcribing" | "replying";
+
+interface WordView {
+  text: string;
+  confidence: number;
+}
+
 export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [words, setWords] = useState<Record<string, WordView[]>>({});
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -21,11 +33,17 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
     // App renders ChatView with `key={sessionId}`, so state starts fresh for
     // each session; this effect only loads the history.
     let cancelled = false;
-    api
-      .getSessionMessages(sessionId)
-      .then((m) => !cancelled && setMessages(m))
+    Promise.all([api.getSessionMessages(sessionId), api.getSessionWords(sessionId)])
+      .then(([msgs, ws]) => {
+        if (cancelled) return;
+        setMessages(msgs);
+        const byMessage: Record<string, WordView[]> = {};
+        for (const w of ws) {
+          (byMessage[w.messageId] ??= []).push({ text: w.word, confidence: w.confidence });
+        }
+        setWords(byMessage);
+      })
       .catch((e: unknown) => !cancelled && setError(errorMessage(e)));
-    inputRef.current?.focus();
     return () => {
       cancelled = true;
     };
@@ -33,9 +51,48 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, streaming]);
+  }, [messages, streaming, phase]);
 
-  const busy = streaming !== null;
+  useEffect(() => onBusyChange(phase !== "idle"), [phase, onBusyChange]);
+
+  const busy = phase !== "idle";
+
+  function onTurnEvent(event: TurnEvent) {
+    switch (event.type) {
+      case "transcribing":
+        setPhase("transcribing");
+        break;
+      case "nothingHeard":
+        setNotice("I didn't catch that. Hold the button while you speak.");
+        break;
+      case "userMessage":
+        setMessages((m) => [...m, event.message]);
+        if (event.words.length > 0) {
+          setWords((w) => ({
+            ...w,
+            [event.message.id]: event.words.map((x) => ({
+              text: x.text,
+              confidence: x.confidence,
+            })),
+          }));
+        }
+        setPhase("replying");
+        setStreaming("");
+        break;
+      case "tutorDelta":
+        setStreaming((s) => (s ?? "") + event.text);
+        break;
+      case "turnDone":
+        setMessages((m) => [...m, event.message]);
+        setStreaming(null);
+        break;
+    }
+  }
+
+  function finishTurn() {
+    setStreaming(null);
+    setPhase("idle");
+  }
 
   async function send(e?: FormEvent) {
     e?.preventDefault();
@@ -44,22 +101,10 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
 
     setDraft("");
     setError(null);
-    setStreaming("");
-    onBusyChange(true);
+    setNotice(null);
+    setPhase("replying");
     try {
-      await api.sendTextMessage(sessionId, text, (event) => {
-        switch (event.type) {
-          case "userMessage":
-            setMessages((m) => [...m, event.message]);
-            break;
-          case "tutorDelta":
-            setStreaming((s) => (s ?? "") + event.text);
-            break;
-          case "turnDone":
-            setMessages((m) => [...m, event.message]);
-            break;
-        }
-      });
+      await api.sendTextMessage(sessionId, text, onTurnEvent);
       onTurnDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -69,10 +114,39 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
         return m;
       });
     } finally {
-      setStreaming(null);
-      onBusyChange(false);
+      finishTurn();
       inputRef.current?.focus();
     }
+  }
+
+  async function startRecording() {
+    setError(null);
+    setNotice(null);
+    setPhase("recording");
+    try {
+      await api.startRecording();
+    } catch (err) {
+      setError(errorMessage(err));
+      setPhase("idle");
+    }
+  }
+
+  async function stopRecording() {
+    setPhase("transcribing");
+    try {
+      const reply = await api.stopRecording(sessionId, onTurnEvent);
+      if (reply) onTurnDone();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      finishTurn();
+    }
+  }
+
+  async function cancelRecording(reason: "tooShort" | "aborted") {
+    await api.cancelRecording().catch(() => {});
+    setPhase("idle");
+    if (reason === "tooShort") setNotice("Hold the button (or Space) while you speak.");
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -93,12 +167,14 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
         <div className="mx-auto flex max-w-2xl flex-col gap-3">
           {messages.length === 0 && !busy && (
             <p className="py-12 text-center text-slate-500">
-              Say hello! Write anything in English to start the conversation.
+              Say hello! Hold the talk button (or Space) and speak, or type below.
             </p>
           )}
           {messages.map((m) => (
-            <Bubble key={m.id} role={m.role} text={m.text} />
+            <Bubble key={m.id} role={m.role} text={m.text} words={words[m.id]} />
           ))}
+          {phase === "recording" && <StatusBubble mine text="Listening…" />}
+          {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}
           {streaming !== null && (
             <Bubble role="tutor" text={streaming} pending={streaming.length === 0} />
           )}
@@ -106,6 +182,7 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
         </div>
       </div>
 
+      {notice && <p className="mx-6 mb-2 text-center text-sm text-slate-600">{notice}</p>}
       {error && (
         <p className="mx-6 mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
@@ -114,6 +191,13 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
 
       <form onSubmit={send} className="border-t border-slate-200 bg-white px-6 py-4">
         <div className="mx-auto flex max-w-2xl items-end gap-2">
+          <PushToTalk
+            disabled={busy}
+            recording={phase === "recording"}
+            onStart={() => void startRecording()}
+            onStop={() => void stopRecording()}
+            onCancel={(reason) => void cancelRecording(reason)}
+          />
           <textarea
             ref={inputRef}
             value={draft}
@@ -121,13 +205,13 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
             onKeyDown={onKeyDown}
             rows={2}
             maxLength={2000}
-            placeholder="Type in English… (Enter to send, Shift+Enter for a new line)"
+            placeholder="…or type in English (Enter to send)"
             className="min-h-[44px] flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
           />
           <button
             type="submit"
             disabled={busy || draft.trim().length === 0}
-            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="h-11 rounded-md bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             Send
           </button>
@@ -137,7 +221,17 @@ export function ChatView({ sessionId, model, onTurnDone, onBusyChange }: Props) 
   );
 }
 
-function Bubble({ role, text, pending }: { role: string; text: string; pending?: boolean }) {
+function Bubble({
+  role,
+  text,
+  words,
+  pending,
+}: {
+  role: string;
+  text: string;
+  words?: WordView[];
+  pending?: boolean;
+}) {
   const mine = role === "user";
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
@@ -146,7 +240,48 @@ function Bubble({ role, text, pending }: { role: string; text: string; pending?:
           mine ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-900"
         }`}
       >
-        {pending ? <span className="animate-pulse text-slate-400">…</span> : text}
+        {pending ? (
+          <span className="animate-pulse text-slate-400">…</span>
+        ) : words && words.length > 0 ? (
+          <SpokenText words={words} />
+        ) : (
+          text
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Transcribed words, underlined when the recognizer wasn't sure. */
+function SpokenText({ words }: { words: WordView[] }) {
+  return (
+    <span>
+      {words.map((w, i) => (
+        <span key={i}>
+          {i > 0 && " "}
+          <span
+            title={`${Math.round(w.confidence * 100)}% confident`}
+            className={
+              w.confidence < 0.5
+                ? "underline decoration-rose-300 decoration-wavy decoration-2"
+                : w.confidence < 0.8
+                  ? "underline decoration-amber-300 decoration-dotted decoration-2"
+                  : undefined
+            }
+          >
+            {w.text}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function StatusBubble({ text, mine }: { text: string; mine?: boolean }) {
+  return (
+    <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+      <div className="animate-pulse rounded-2xl bg-indigo-100 px-4 py-2 text-sm text-indigo-700">
+        {text}
       </div>
     </div>
   );

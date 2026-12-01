@@ -96,9 +96,30 @@ export interface Message {
   createdAt: string;
 }
 
+/** A word recognized by speech-to-text (Rust `stt::Word`). */
+export interface Word {
+  text: string;
+  startMs: number;
+  endMs: number;
+  /** 0..1 */
+  confidence: number;
+}
+
+/** A saved STT word (Rust `MessageWord`). */
+export interface MessageWord {
+  messageId: string;
+  idx: number;
+  word: string;
+  startMs: number;
+  endMs: number;
+  confidence: number;
+}
+
 /** Streamed during a turn (Rust `TurnEvent`). */
 export type TurnEvent =
-  | { type: "userMessage"; message: Message }
+  | { type: "transcribing" }
+  | { type: "nothingHeard" }
+  | { type: "userMessage"; message: Message; words: Word[] }
   | { type: "tutorDelta"; text: string }
   | { type: "turnDone"; message: Message };
 
@@ -149,6 +170,17 @@ export const api = {
   listSessions: () => invoke<SessionListItem[]>("list_sessions"),
   getSessionMessages: (sessionId: string) =>
     invoke<Message[]>("get_session_messages", { sessionId }),
+
+  getSessionWords: (sessionId: string) => invoke<MessageWord[]>("get_session_words", { sessionId }),
+
+  startRecording: () => invoke<void>("start_recording"),
+  cancelRecording: () => invoke<void>("cancel_recording"),
+  /** Resolves with the tutor reply, or null if no speech was recognized. */
+  stopRecording: (sessionId: string, onEvent: (e: TurnEvent) => void) => {
+    const channel = new Channel<TurnEvent>();
+    channel.onmessage = onEvent;
+    return invoke<Message | null>("stop_recording", { sessionId, onEvent: channel });
+  },
 
   /** Resolves with the saved tutor message once the reply is complete. */
   sendTextMessage: (sessionId: string, text: string, onEvent: (e: TurnEvent) => void) => {

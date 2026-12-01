@@ -379,6 +379,66 @@ mod tests {
         assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
     }
 
+    /// The JFK clip through real Whisper + Ollama:
+    /// `YAPPA_WHISPER_MODEL=/path/ggml-tiny.en.bin cargo test live_voice_turn -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_voice_turn() {
+        let model = std::env::var("YAPPA_WHISPER_MODEL").expect("set YAPPA_WHISPER_MODEL");
+        let llm_model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let wav = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/jfk.wav");
+        let samples: Vec<f32> = hound::WavReader::open(wav)
+            .unwrap()
+            .into_samples::<i16>()
+            .map(|s| s.unwrap() as f32 / i16::MAX as f32)
+            .collect();
+        // Pretend it came from a 48 kHz mic to exercise resampling too.
+        let audio = Captured {
+            samples: crate::audio::resample::resample_mono(&samples, 16_000, 48_000).unwrap(),
+            sample_rate: 48_000,
+        };
+
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let profile = profiles::ensure_default(&pool).await.unwrap();
+        let s = sessions::create(
+            &pool,
+            sessions::NewSession {
+                profile_id: &profile.id,
+                target_lang: "en",
+                llm_provider: "ollama",
+                llm_model: &llm_model,
+            },
+        )
+        .await
+        .unwrap();
+        let llm = crate::llm::ollama::OllamaProvider::new("http://localhost:11434").unwrap();
+        let stt = crate::stt::whisper::WhisperStt::from_path(std::path::PathBuf::from(model));
+        let events = Mutex::new(Vec::new());
+        let reply = voice_turn(&pool, &llm, &stt, &s.id, audio, |e| {
+            events.lock().unwrap().push(e)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let heard = events
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .find_map(|e| match e {
+                TurnEvent::UserMessage { message, .. } => Some(message),
+                _ => None,
+            });
+        let heard = heard.unwrap();
+        println!(
+            "heard: {} (conf {:.2}, stt {} ms)\ntutor: {}",
+            heard.text,
+            heard.stt_avg_confidence.unwrap(),
+            heard.latency_ms.unwrap(),
+            reply.text
+        );
+        assert!(heard.text.to_lowercase().contains("your country"));
+    }
+
     #[test]
     fn history_maps_roles_and_is_capped() {
         let mk = |seq: i64, role: Role| Message {

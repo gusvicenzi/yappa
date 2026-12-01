@@ -1,0 +1,112 @@
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+/** Recordings shorter than this are treated as accidental taps. */
+const MIN_HOLD_MS = 350;
+
+interface Props {
+  disabled: boolean;
+  recording: boolean;
+  onStart: () => void;
+  onStop: () => void;
+  onCancel: (reason: "tooShort" | "aborted") => void;
+}
+
+/**
+ * Hold-to-talk: press and hold the button, or hold Space while the text box
+ * isn't focused. Releasing sends; a very short tap or losing window focus
+ * cancels.
+ */
+export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: Props) {
+  const [level, setLevel] = useState(0);
+  const pressedAt = useRef<number | null>(null);
+
+  // Keep the latest callbacks in a ref so the key listeners below don't
+  // need to re-subscribe on every render.
+  const handlers = useRef({ disabled, onStart, onStop, onCancel });
+  useEffect(() => {
+    handlers.current = { disabled, onStart, onStop, onCancel };
+  });
+
+  useEffect(() => {
+    if (!recording) return;
+    const unlisten = listen<{ level: number }>("audio://level", (e) => setLevel(e.payload.level));
+    return () => {
+      setLevel(0);
+      void unlisten.then((off) => off());
+    };
+  }, [recording]);
+
+  // These only touch refs, so they are stable for the component's lifetime.
+  const press = useCallback(() => {
+    if (handlers.current.disabled || pressedAt.current !== null) return;
+    pressedAt.current = Date.now();
+    handlers.current.onStart();
+  }, []);
+
+  const release = useCallback(() => {
+    if (pressedAt.current === null) return;
+    const held = Date.now() - pressedAt.current;
+    pressedAt.current = null;
+    if (held < MIN_HOLD_MS) handlers.current.onCancel("tooShort");
+    else handlers.current.onStop();
+  }, []);
+
+  const abort = useCallback(() => {
+    if (pressedAt.current === null) return;
+    pressedAt.current = null;
+    handlers.current.onCancel("aborted");
+  }, []);
+
+  useEffect(() => {
+    const typing = (t: EventTarget | null) =>
+      t instanceof HTMLElement &&
+      (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable);
+
+    function keyDown(e: KeyboardEvent) {
+      if (e.code !== "Space" || e.repeat || typing(e.target)) return;
+      e.preventDefault();
+      press();
+    }
+    function keyUp(e: KeyboardEvent) {
+      if (e.code !== "Space" || typing(e.target)) return;
+      e.preventDefault();
+      release();
+    }
+    window.addEventListener("keydown", keyDown);
+    window.addEventListener("keyup", keyUp);
+    window.addEventListener("blur", abort);
+    return () => {
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("blur", abort);
+    };
+  }, [press, release, abort]);
+
+  return (
+    <button
+      type="button"
+      disabled={disabled && !recording}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press();
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      aria-pressed={recording}
+      title="Hold to talk (or hold Space)"
+      className={`relative flex h-11 shrink-0 items-center gap-2 overflow-hidden rounded-md px-4 text-sm font-medium select-none disabled:opacity-50 ${
+        recording ? "bg-rose-600 text-white" : "bg-slate-800 text-white hover:bg-slate-700"
+      }`}
+    >
+      {recording && (
+        <span
+          aria-hidden
+          className="absolute inset-y-0 left-0 bg-rose-400/60 transition-[width] duration-75"
+          style={{ width: `${Math.min(100, level * 400)}%` }}
+        />
+      )}
+      <span className="relative">{recording ? "Listening…" : "Hold to talk"}</span>
+    </button>
+  );
+}

@@ -35,7 +35,7 @@ impl WhisperStt {
     }
 
     #[cfg(test)]
-    fn from_path(path: PathBuf) -> Self {
+    pub(crate) fn from_path(path: PathBuf) -> Self {
         Self {
             model_id: "test".into(),
             model_path: Some(path),
