@@ -325,4 +325,48 @@ mod tests {
         let peak = clip.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.01, "not silent");
     }
+
+    /// Speaks Spanish and Portuguese with their Phonon tags and transcribes
+    /// the audio back with Whisper, to check the voices are understandable.
+    /// Needs `ollama pull phonon:es phonon:pt` and a multilingual model:
+    /// `YAPPA_WHISPER_MODEL=/path/ggml-large-v3-turbo-q5_0.bin cargo test live_phonon_round_trip -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_phonon_round_trip() {
+        use crate::audio::resample::resample_mono;
+        use crate::stt::{SttEngine, whisper::WhisperStt};
+
+        let model = std::env::var("YAPPA_WHISPER_MODEL").expect("set YAPPA_WHISPER_MODEL");
+        let stt = WhisperStt::from_path(std::path::PathBuf::from(model));
+        let tts = OllamaTts::new("http://localhost:11434", DEFAULT_MODEL).unwrap();
+        let samples = [
+            (
+                "es",
+                "es",
+                "Hola, ¿cómo estás? ¿Qué hiciste el fin de semana con tus amigos?",
+            ),
+            (
+                "pt-BR",
+                "pt",
+                "Oi, tudo bem? O que você fez no fim de semana com a sua família?",
+            ),
+        ];
+        for (lang, whisper_lang, text) in samples {
+            let opts = TtsOptions {
+                lang: lang.into(),
+                ..TtsOptions::default()
+            };
+            let clip = tts.synthesize(text, &opts).await.unwrap();
+            let audio = resample_mono(&clip.samples, clip.sample_rate, 16_000).unwrap();
+            let t = stt.transcribe(audio, whisper_lang, "test").await.unwrap();
+            println!(
+                "{lang}: {} ms, confidence {:.2}\n  said:  {text}\n  heard: {}",
+                clip.duration_ms(),
+                t.avg_confidence,
+                t.text.trim()
+            );
+            assert!(clip.duration_ms() > 1_000);
+            assert!(t.avg_confidence > 0.5, "{lang}: {:.2}", t.avg_confidence);
+        }
+    }
 }
