@@ -84,6 +84,15 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
     };
   }, []);
 
+  // Closing Settings (or switching to another language's tab) unmounts this:
+  // stop a preview that is still playing, so it doesn't outlive the dialog.
+  useEffect(
+    () => () => {
+      if (previewingRef.current) void api.stopPlayback();
+    },
+    [],
+  );
+
   function setPreviewing(lang: string | null) {
     previewingRef.current = lang;
     setPreviewingState(lang);
