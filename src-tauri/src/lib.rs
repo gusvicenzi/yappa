@@ -114,6 +114,7 @@ pub fn run() {
             commands::settings::update_settings,
             commands::llm::list_llm_models,
             commands::llm::check_llm,
+            commands::languages::list_languages,
             commands::profile::get_profile,
             commands::profile::update_profile,
             commands::profile::set_active_language,

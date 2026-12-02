@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::db::profiles;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::settings::Settings;
 use crate::state::AppState;
 use crate::tts::TtsOptions;
@@ -58,9 +58,7 @@ pub async fn preview_voice(
     voice: Option<String>,
 ) -> AppResult<()> {
     let profile = profiles::ensure_default(&state.db).await?;
-    let pack = language::pack(&profile.target_lang).ok_or_else(|| {
-        AppError::Invalid(format!("unsupported language: {}", profile.target_lang))
-    })?;
+    let pack = language::require(&profile.target_lang)?;
     let settings = crate::settings::load(&state.db).await?;
     let tts = state.engines().tts;
     // Same speed rule as real replies, so the preview sounds like them.

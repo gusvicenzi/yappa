@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod app;
 pub mod chat;
 pub mod hardware;
+pub mod languages;
 pub mod llm;
 pub mod models;
 pub mod profile;

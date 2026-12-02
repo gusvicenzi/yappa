@@ -101,8 +101,7 @@ pub async fn save(
 
     for c in &analysis.corrections {
         let description = pack
-            .and_then(|p| p.common_patterns.iter().find(|(k, _)| *k == c.pattern_key))
-            .map(|(_, d)| *d)
+            .and_then(|p| p.pattern_description(&c.pattern_key))
             .unwrap_or(&c.pattern_description);
         let pattern_id: String = sqlx::query_scalar(
             "INSERT INTO error_patterns \

@@ -46,6 +46,18 @@ export interface LearnerLanguage {
   lastUsedAt: string | null;
 }
 
+/** Rust `tutor::language::LanguageInfo`: a target language Yappa supports. */
+export interface SupportedLanguage {
+  /** BCP-47 code, the `targetLang` everywhere else ("en", "pt-BR"). */
+  code: string;
+  /** English name ("Portuguese"). */
+  name: string;
+  /** The language's name for itself ("Português"). */
+  nativeName: string;
+  /** Flag asset key, an ISO 3166 country code ("br"). */
+  flag: string;
+}
+
 export interface AppInfo {
   version: string;
   dataDir: string;
@@ -347,6 +359,8 @@ export const api = {
     invoke<void>("download_model", { id, acceptLicense }),
   deleteModel: (id: string) => invoke<void>("delete_model", { id }),
 
+  /** Target languages Yappa supports (not the learner's own languages). */
+  listLanguages: () => invoke<SupportedLanguage[]>("list_languages"),
   getProfile: () => invoke<Profile>("get_profile"),
   updateProfile: (nativeLang: string, cefrLevel: CefrLevel) =>
     invoke<Profile>("update_profile", { nativeLang, cefrLevel }),

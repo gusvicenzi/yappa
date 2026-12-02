@@ -6,7 +6,7 @@
 //! never reads prompt files from disk.
 
 use crate::db::profiles::Profile;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::tutor::analysis::KnownPattern;
 use crate::tutor::language::{self, LanguagePack};
 
@@ -24,12 +24,17 @@ pub const SUMMARY_PROMPT_VERSION: &str = "session_summary_v1";
 const MAX_LEARNER_PATTERNS: usize = 40;
 
 fn target_pack(profile: &Profile) -> AppResult<LanguagePack> {
-    language::pack(&profile.target_lang).ok_or_else(|| {
-        AppError::Invalid(format!(
-            "target language '{}' isn't supported yet",
-            profile.target_lang
-        ))
-    })
+    language::require(&profile.target_lang)
+}
+
+/// " <notes>" appended to the "Always reply in …" rule, or "" when the
+/// language has none (English), which keeps that prompt unchanged.
+fn language_notes(target: &LanguagePack) -> String {
+    if target.tutor_notes.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", target.tutor_notes)
+    }
 }
 
 /// "Their native language is X." or "" when unknown or the same language.
@@ -45,7 +50,8 @@ pub fn tutor_system_prompt(profile: &Profile) -> AppResult<String> {
     let native_language_line = native_language_line(profile, &target);
 
     let prompt = TUTOR_SYSTEM_V1
-        .replace("{{target_language}}", target.name)
+        .replace("{{target_language}}", target.prompt_name)
+        .replace("{{language_notes}}", &language_notes(&target))
         .replace("{{native_language_line}}", &native_language_line)
         .replace("{{cefr_level}}", &profile.cefr_level)
         .replace("{{level_guidance}}", level_guidance(&profile.cefr_level));
@@ -71,15 +77,15 @@ pub fn analysis_system_prompt(
             lines.push(format!("- {}: {}", p.key, p.description));
         }
     }
-    for (key, description) in target.common_patterns {
-        if !seen.contains(key) {
+    for (key, description) in target.patterns() {
+        if !seen.contains(&key) {
             seen.push(key);
             lines.push(format!("- {key}: {description}"));
         }
     }
 
     let prompt = ANALYSIS_V1
-        .replace("{{target_language}}", target.name)
+        .replace("{{target_language}}", target.prompt_name)
         .replace(
             "{{native_language_line}}",
             &native_language_line(profile, &target),
@@ -100,7 +106,7 @@ pub fn analysis_system_prompt(
 pub fn session_summary_prompt(profile: &Profile) -> AppResult<String> {
     let target = target_pack(profile)?;
     let prompt = SESSION_SUMMARY_V1
-        .replace("{{target_language}}", target.name)
+        .replace("{{target_language}}", target.prompt_name)
         .replace(
             "{{native_language_line}}",
             &native_language_line(profile, &target),
@@ -262,6 +268,44 @@ mod tests {
         assert!(p.contains("a learner at A2 level"));
         assert!(p.contains("Their native language is Portuguese."));
         assert!(p.contains("Plain text only"));
+    }
+
+    /// English prompts must not change while M6 adds languages. If one
+    /// changes on purpose, update the file under `src/tutor/snapshots/`.
+    #[test]
+    fn english_prompts_match_snapshots() {
+        let p = profile("pt", "B1");
+        assert_eq!(
+            tutor_system_prompt(&p).unwrap(),
+            include_str!("snapshots/tutor_en_b1.txt")
+        );
+        assert_eq!(
+            session_summary_prompt(&p).unwrap(),
+            include_str!("snapshots/summary_en_b1.txt")
+        );
+    }
+
+    #[test]
+    fn language_notes_follow_the_reply_rule() {
+        let mut pack = language::ENGLISH;
+        assert_eq!(language_notes(&pack), "");
+        pack.tutor_notes = "Use British spelling.";
+        let rule = TUTOR_SYSTEM_V1
+            .lines()
+            .find(|l| l.contains("{{language_notes}}"))
+            .unwrap()
+            .replace("{{target_language}}", pack.prompt_name)
+            .replace("{{language_notes}}", &language_notes(&pack));
+        assert_eq!(rule, "- Always reply in English. Use British spelling.");
+    }
+
+    #[test]
+    fn analysis_prompt_lists_shared_keys_once() {
+        let p = analysis_system_prompt(&profile("pt", "B1"), &[]).unwrap();
+        for (key, _) in language::SHARED_PATTERNS {
+            assert_eq!(p.matches(&format!("- {key}:")).count(), 1, "{key}");
+        }
+        assert!(p.contains("- articles: Articles a / an / the"));
     }
 
     #[test]

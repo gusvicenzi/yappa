@@ -267,7 +267,7 @@ impl LearnerText {
     }
 
     /// The text for the prompt, with uncertain words written as `[word?]`
-    /// (trailing punctuation stays outside: `[rain?],`).
+    /// (punctuation on either side stays outside: `[rain?],`, `¿[dónde?]`).
     pub fn marked(&self) -> String {
         if !self.has_uncertain_words() {
             return self.text.clone();
@@ -278,13 +278,13 @@ impl LearnerText {
                 if !uncertain {
                     return w.clone();
                 }
-                let core = w.trim_end_matches(|c: char| c.is_ascii_punctuation());
-                let tail = &w[core.len()..];
+                let core = w.trim_matches(is_edge_punctuation);
                 if core.is_empty() {
-                    w.clone()
-                } else {
-                    format!("[{core}?]{tail}")
+                    return w.clone();
                 }
+                let head = &w[..w.len() - w.trim_start_matches(is_edge_punctuation).len()];
+                let tail = &w[head.len() + core.len()..];
+                format!("{head}[{core}?]{tail}")
             })
             .collect::<Vec<_>>()
             .join(" ")
@@ -543,6 +543,12 @@ fn normalize_key(key: &str) -> String {
     }
 }
 
+/// Punctuation that can lead or trail a word: ASCII plus Spanish inverted
+/// marks and guillemets (`¿Dónde`, `«casa»`).
+fn is_edge_punctuation(c: char) -> bool {
+    c.is_ascii_punctuation() || matches!(c, '¿' | '¡' | '«' | '»')
+}
+
 /// Lowercase, keep letters/digits/apostrophes, collapse the rest to single
 /// spaces. Used to compare quotes with what Whisper transcribed, ignoring
 /// punctuation and case ("She don't" matches "she don't,").
@@ -616,6 +622,21 @@ mod tests {
             LearnerText::spoken("typed", []),
             LearnerText::typed("typed")
         );
+    }
+
+    #[test]
+    fn marks_keep_spanish_punctuation_outside() {
+        let l = LearnerText::spoken(
+            "¿Dónde está «la casa»?",
+            [
+                ("¿Dónde", 0.3),
+                ("está", 0.9),
+                ("«la", 0.9),
+                ("casa»?", 0.2),
+                ("¡", 0.1),
+            ],
+        );
+        assert_eq!(l.marked(), "¿[Dónde?] está «la [casa?]»? ¡");
     }
 
     #[test]

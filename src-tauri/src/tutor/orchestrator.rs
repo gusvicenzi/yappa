@@ -104,11 +104,14 @@ pub async fn voice_turn(
     emit: impl Fn(TurnEvent),
 ) -> AppResult<Option<Message>> {
     let session = sessions::get(db, session_id).await?;
+    let lang = language::require(&session.target_lang)?;
     emit(TurnEvent::Transcribing);
 
     let started = Instant::now();
     let pcm = resample_mono(&audio.samples, audio.sample_rate, WHISPER_SAMPLE_RATE)?;
-    let transcript = stt.transcribe(pcm, &session.target_lang).await?;
+    // Whisper takes "pt", not "pt-BR". The language is always forced:
+    // auto-detect hears accented speech as English.
+    let transcript = stt.transcribe(pcm, lang.whisper_lang).await?;
     let stt_ms = started.elapsed().as_millis() as i64;
     tracing::debug!(audio_ms = audio.duration_ms(), stt_ms, "speech transcribed");
 
@@ -176,7 +179,7 @@ async fn stream_reply(
     let started = Instant::now();
     let mut first_token_ms: Option<i64> = None;
     let mut reply = String::new();
-    let lang = language::pack(&session.target_lang).unwrap_or(language::ENGLISH);
+    let lang = language::require(&session.target_lang)?;
     let mut splitter = SentenceSplitter::new(&lang);
 
     let mut stream = llm

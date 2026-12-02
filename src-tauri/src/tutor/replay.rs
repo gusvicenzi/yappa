@@ -62,9 +62,7 @@ pub async fn sentences(pool: &SqlitePool, message_id: &str) -> AppResult<Vec<Str
         ));
     }
     let session = sessions::get(pool, &message.session_id).await?;
-    let pack = language::pack(&session.target_lang).ok_or_else(|| {
-        AppError::Invalid(format!("unsupported language: {}", session.target_lang))
-    })?;
+    let pack = language::require(&session.target_lang)?;
     let mut splitter = SentenceSplitter::new(&pack);
     let mut out = splitter.push(&message.text);
     out.extend(splitter.finish());

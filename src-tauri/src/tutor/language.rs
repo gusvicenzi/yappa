@@ -1,38 +1,118 @@
-//! Per-language behavior. Adding a target language means adding a
-//! `LanguagePack` here (and later, prompt and voice variants); no schema
-//! change is needed.
+//! Per-language behavior. This is the single source of per-language data:
+//! adding a target language means adding a `LanguagePack` here (plus its
+//! tests, a flag and voices); no schema change and no logic change.
+//!
+//! Rust note: a `LanguagePack` is a `Copy` struct of `&'static` data compiled
+//! into the binary, the Rust version of a frozen TS object literal.
+
+use serde::Serialize;
+
+use crate::error::{AppError, AppResult};
 
 /// What Yappa knows about a target language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LanguagePack {
-    /// BCP-47 code stored in the DB, e.g. "en".
+    /// BCP-47 code stored in the DB as `target_lang`, e.g. "en" or "pt-BR".
     pub code: &'static str,
-    /// English name used inside prompts, e.g. "English".
+    /// Code Whisper understands: only the primary subtag ("pt" for "pt-BR").
+    /// Whisper rejects region tags.
+    pub whisper_lang: &'static str,
+    /// Plain English name, e.g. "Portuguese". Compared with the learner's
+    /// native language, so "Portuguese" for both pt-BR and a later pt-PT.
     pub name: &'static str,
+    /// Name used inside prompts, with the variety: "Brazilian Portuguese".
+    pub prompt_name: &'static str,
+    /// The language's name for itself, shown in the UI: "Português".
+    pub native_name: &'static str,
+    /// Flag asset key for the UI (an ISO 3166 country code, e.g. "br").
+    pub flag: &'static str,
     /// Lowercase words that end with a `.` without ending the sentence
     /// (used by the sentence splitter that feeds TTS).
     pub abbreviations: &'static [&'static str],
     /// Spoken by the voice preview (Settings → Tutor voice ▶).
     pub voice_sample: &'static str,
-    /// Starter list of `(pattern_key, description)` for correction analysis.
-    /// The model reuses these keys so the same mistake groups together across
-    /// sessions; the learner's own keys from the DB are added on top.
-    pub common_patterns: &'static [(&'static str, &'static str)],
+    /// Variety and register for the tutor prompt, e.g. "Use neutral Latin
+    /// American Spanish." Empty for English, so its prompt is unchanged.
+    pub tutor_notes: &'static str,
+    /// This language's own `(pattern_key, description)` starter keys, on top
+    /// of `SHARED_PATTERNS`. An entry with a shared key replaces the shared
+    /// description with a language-specific one. Use `patterns()` to read.
+    pub own_patterns: &'static [(&'static str, &'static str)],
     /// A worked example (learner message + expected JSON) for the analysis
-    /// prompt. Keys used here must exist in `common_patterns`.
+    /// prompt. Keys used here must exist in `patterns()`.
     pub analysis_example: &'static str,
+    /// TTS engine id used when the learner hasn't picked one for this
+    /// language ("ollama" = Phonon, "system" = OS voices).
+    #[allow(dead_code)] // read by the TTS router (M6.6)
+    pub preferred_tts: &'static str,
+    /// BCP-47 locales of the OS voices that suit this language.
+    #[allow(dead_code)] // read by SystemTts (M6.7)
+    pub system_voice_locales: &'static [&'static str],
+}
+
+/// Pattern keys that mean the same thing in every language. The model reuses
+/// these keys so the same kind of mistake groups together across sessions;
+/// the learner's own keys from the DB are listed before them. Descriptions
+/// are generic; a pack can override one with its own wording.
+///
+/// `gender_agreement` is not here because English has no grammatical gender;
+/// the packs that need it list it themselves.
+pub const SHARED_PATTERNS: &[(&str, &str)] = &[
+    ("verb_tense", "Choosing the right tense for the time"),
+    ("verb_conjugation", "Verb forms for the subject and tense"),
+    ("articles", "Articles"),
+    ("prepositions", "Prepositions"),
+    ("number_agreement", "Singular and plural agreement"),
+    ("pronouns", "Pronouns"),
+    ("word_order", "Word order"),
+    ("word_choice", "Wrong word for the meaning (false friends)"),
+    ("collocation", "Words that naturally go together"),
+];
+
+impl LanguagePack {
+    /// Starter pattern keys for analysis: `SHARED_PATTERNS` (with this pack's
+    /// overrides), then the pack's own keys.
+    ///
+    /// Rust note: Rust can't concatenate two `const` slices, so this returns
+    /// a lazy iterator, like `[...shared, ...own]` evaluated on demand.
+    /// Taking `self` by value (the struct is `Copy`) keeps the iterator free
+    /// of borrows.
+    pub fn patterns(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let own = self.own_patterns;
+        let shared = SHARED_PATTERNS.iter().map(move |&(key, description)| {
+            own.iter()
+                .copied()
+                .find(|(k, _)| *k == key)
+                .unwrap_or((key, description))
+        });
+        let extra = own
+            .iter()
+            .copied()
+            .filter(|(k, _)| !SHARED_PATTERNS.iter().any(|(s, _)| s == k));
+        shared.chain(extra)
+    }
+
+    /// The starter description for `key`, if it is one of `patterns()`.
+    pub fn pattern_description(self, key: &str) -> Option<&'static str> {
+        self.patterns().find(|(k, _)| *k == key).map(|(_, d)| d)
+    }
 }
 
 pub const ENGLISH: LanguagePack = LanguagePack {
     code: "en",
+    whisper_lang: "en",
     name: "English",
+    prompt_name: "English",
+    native_name: "English",
+    flag: "gb",
     abbreviations: &[
         "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "mt", "vs", "etc", "e.g", "i.e",
         "approx", "vol", "fig", "inc", "ltd", "co", "jan", "feb", "mar", "apr", "jun", "jul",
         "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m", "u.s", "u.k",
     ],
     voice_sample: "Hi! I'm your English tutor. What would you like to talk about today?",
-    common_patterns: &[
+    tutor_notes: "",
+    own_patterns: &[
         (
             "third_person_s",
             "Third-person -s in present simple (she likes, he doesn't)",
@@ -66,6 +146,7 @@ pub const ENGLISH: LanguagePack = LanguagePack {
             "verb_pattern",
             "Verb + -ing or to-infinitive (enjoy doing, want to do)",
         ),
+        ("phrasal_verbs", "Phrasal verbs (look after, give up)"),
         ("articles", "Articles a / an / the"),
         ("prepositions", "Prepositions (in, on, at, to)"),
         (
@@ -89,6 +170,8 @@ pub const ENGLISH: LanguagePack = LanguagePack {
     ],
     analysis_example: r#"Example. Learner: "Last week I go to the beach with my friends and we swimmed a lot."
 {"corrections":[{"kind":"grammar","original":"Last week I go","suggestion":"Last week I went","explanation":"'Last week' is in the past, so use the past simple: 'went'.","severity":2,"pattern_key":"verb_tense","pattern_description":"Choosing the right tense for the time"},{"kind":"grammar","original":"we swimmed","suggestion":"we swam","explanation":"'Swim' is irregular. The past simple is 'swam'.","severity":2,"pattern_key":"past_simple_form","pattern_description":"Past simple forms"}],"topics":[{"name":"beach trip","category":"travel"}],"vocabulary":[{"word":"week","lemma":"week","misused":false},{"word":"go","lemma":"go","misused":true},{"word":"beach","lemma":"beach","misused":false},{"word":"friends","lemma":"friend","misused":false},{"word":"swimmed","lemma":"swim","misused":true}]}"#,
+    preferred_tts: "ollama",
+    system_voice_locales: &["en-US", "en-GB"],
 };
 
 /// Target languages Yappa supports today.
@@ -96,6 +179,39 @@ pub const SUPPORTED: &[LanguagePack] = &[ENGLISH];
 
 pub fn pack(code: &str) -> Option<LanguagePack> {
     SUPPORTED.iter().copied().find(|p| p.code == code)
+}
+
+/// Like `pack`, but an unsupported code is an error. Use this wherever a
+/// stored `target_lang` drives behavior, so a bad row fails loudly instead of
+/// quietly behaving like English.
+pub fn require(code: &str) -> AppResult<LanguagePack> {
+    pack(code)
+        .ok_or_else(|| AppError::Invalid(format!("target language '{code}' isn't supported yet")))
+}
+
+/// A supported language, as the UI shows it (`list_languages`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageInfo {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub native_name: &'static str,
+    pub flag: &'static str,
+}
+
+impl From<LanguagePack> for LanguageInfo {
+    fn from(p: LanguagePack) -> Self {
+        Self {
+            code: p.code,
+            name: p.name,
+            native_name: p.native_name,
+            flag: p.flag,
+        }
+    }
+}
+
+pub fn list() -> Vec<LanguageInfo> {
+    SUPPORTED.iter().copied().map(LanguageInfo::from).collect()
 }
 
 /// English name for any language code, for describing the learner's native
@@ -129,33 +245,124 @@ pub fn display_name(code: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    fn is_key(key: &str) -> bool {
+        !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+    }
+
     #[test]
     fn finds_english() {
         assert_eq!(pack("en"), Some(ENGLISH));
         assert_eq!(pack("xx"), None);
+        assert_eq!(require("xx").unwrap_err().kind(), "invalid");
         assert_eq!(display_name("pt"), Some("Portuguese"));
         assert_eq!(display_name("und"), None);
     }
 
     #[test]
-    fn example_uses_known_snake_case_keys() {
-        for pack in SUPPORTED {
-            for (key, _) in pack.common_patterns {
-                assert!(
-                    key.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
-                    "{key}"
-                );
+    fn shared_patterns_are_valid_keys() {
+        for (key, description) in SHARED_PATTERNS {
+            assert!(is_key(key), "{key}");
+            assert!(!description.is_empty());
+        }
+    }
+
+    #[test]
+    fn patterns_are_shared_first_with_overrides_then_own() {
+        let keys: Vec<_> = ENGLISH.patterns().map(|(k, _)| k).collect();
+        let shared: Vec<_> = SHARED_PATTERNS.iter().map(|(k, _)| *k).collect();
+        assert_eq!(keys[..shared.len()], shared[..]);
+        // The English wording replaces the generic one, and is listed once.
+        assert_eq!(
+            ENGLISH.pattern_description("articles"),
+            Some("Articles a / an / the")
+        );
+        assert_eq!(keys.iter().filter(|k| **k == "articles").count(), 1);
+        // A shared key English doesn't override keeps the generic text.
+        assert_eq!(
+            ENGLISH.pattern_description("number_agreement"),
+            Some("Singular and plural agreement")
+        );
+        assert!(keys.contains(&"third_person_s"));
+        assert_eq!(ENGLISH.pattern_description("nope"), None);
+    }
+
+    /// Rules every pack must follow. A new pack gets these for free.
+    #[test]
+    fn pack_invariants() {
+        for (i, p) in SUPPORTED.iter().enumerate() {
+            assert!(
+                SUPPORTED[..i].iter().all(|q| q.code != p.code),
+                "duplicate code {}",
+                p.code
+            );
+            // Whisper takes only the primary subtag, which starts the code.
+            assert!(
+                p.whisper_lang.len() == 2 && p.whisper_lang.chars().all(|c| c.is_ascii_lowercase()),
+                "{}: whisper_lang {}",
+                p.code,
+                p.whisper_lang
+            );
+            assert_eq!(p.code.split('-').next(), Some(p.whisper_lang), "{}", p.code);
+            for field in [
+                p.name,
+                p.prompt_name,
+                p.native_name,
+                p.voice_sample,
+                p.preferred_tts,
+            ] {
+                assert!(!field.is_empty(), "{}: empty field", p.code);
             }
-            let json_start = pack.analysis_example.find('{').unwrap();
+            assert!(
+                p.flag.len() == 2 && p.flag.chars().all(|c| c.is_ascii_lowercase()),
+                "{}: flag {}",
+                p.code,
+                p.flag
+            );
+            assert!(!p.system_voice_locales.is_empty(), "{}", p.code);
+            for a in p.abbreviations {
+                assert_eq!(*a, a.to_lowercase(), "{}: abbreviation {a}", p.code);
+                assert!(!a.ends_with('.'), "{}: abbreviation {a}", p.code);
+            }
+            // Notes are a sentence the prompt can append, or nothing.
+            assert!(
+                p.tutor_notes.is_empty() || p.tutor_notes.ends_with('.'),
+                "{}",
+                p.code
+            );
+
+            let mut seen = Vec::new();
+            for (key, description) in p.own_patterns {
+                assert!(is_key(key), "{}: {key}", p.code);
+                assert!(!description.is_empty(), "{}: {key}", p.code);
+                assert!(!seen.contains(key), "{}: duplicate {key}", p.code);
+                seen.push(key);
+            }
+
+            let json_start = p.analysis_example.find('{').unwrap();
             let example: serde_json::Value =
-                serde_json::from_str(&pack.analysis_example[json_start..]).unwrap();
+                serde_json::from_str(&p.analysis_example[json_start..]).unwrap();
             for c in example["corrections"].as_array().unwrap() {
                 let key = c["pattern_key"].as_str().unwrap();
                 assert!(
-                    pack.common_patterns.iter().any(|(k, _)| *k == key),
-                    "example key {key} not in common_patterns"
+                    p.pattern_description(key).is_some(),
+                    "{}: example key {key} not in patterns()",
+                    p.code
                 );
             }
         }
+    }
+
+    #[test]
+    fn lists_supported_languages_for_the_ui() {
+        let json = serde_json::to_value(list()).unwrap();
+        assert_eq!(
+            json[0],
+            serde_json::json!({
+                "code": "en",
+                "name": "English",
+                "nativeName": "English",
+                "flag": "gb",
+            })
+        );
     }
 }
