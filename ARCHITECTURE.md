@@ -216,7 +216,7 @@ UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels th
 
 **Analysis output (M4, `tutor/analysis.rs`).** `chat_json` sends a JSON Schema as Ollama's `format` (streamed, then joined and parsed). The schema has `corrections[]` (`kind` grammar|vocabulary|naturalness, `original`, `suggestion`, `explanation`, `severity` 1–3, `pattern_key`, `pattern_description`), `topics[]` (`name`, `category` enum), and `vocabulary[]` (`word` as said, `lemma`, `misused`). The LLM never emits `pronunciation`, because it only sees text. Validation has two tiers:
 - Hard errors (shape or enum mismatch, empty fields, severity out of range, an unusable key) trigger **one retry**, with the error fed back to the model.
-- Soft fixes are applied silently: trimming, length and count caps, snake_case keys, lowercase lemmas, and de-duplication. Corrections that change nothing or quote words the learner never said are dropped, and so are vocabulary items whose `word` isn't in the message.
+- Soft fixes are applied silently: trimming, cutting off JSON syntax leaked into a string (`what he said"}],`), length and count caps, snake_case keys, lowercase lemmas, and de-duplication. Corrections that change nothing or quote words the learner never said are dropped, and so are vocabulary items whose `word` isn't in the message.
 
 **Misheard words.** A word Whisper recognized with confidence < 0.5 (`UNCERTAIN_BELOW`) may be a mishearing, not a learner mistake (for example, "range" heard as "rain"). Spoken messages are therefore analyzed as a `LearnerText` carrying per-word confidence, and these words are handled at two layers:
 - The prompt shows them as `[word?]` and tells the model never to correct them.

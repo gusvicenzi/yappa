@@ -347,10 +347,10 @@ pub fn parse(value: Value, learner: &LearnerText) -> Result<Analysis, String> {
 fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
     let mut corrections: Vec<Correction> = Vec::new();
     for (i, c) in raw.corrections.into_iter().enumerate() {
-        let original = c.original.trim();
-        let suggestion = c.suggestion.trim();
-        let explanation = c.explanation.trim();
-        let description = c.pattern_description.trim();
+        let original = strip_json_debris(&c.original);
+        let suggestion = strip_json_debris(&c.suggestion);
+        let explanation = strip_json_debris(&c.explanation);
+        let description = strip_json_debris(&c.pattern_description);
         for (field, value) in [
             ("original", original),
             ("suggestion", suggestion),
@@ -401,7 +401,7 @@ fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
 
     let mut topics: Vec<Topic> = Vec::new();
     for t in raw.topics {
-        let name = truncate(&t.name.trim().to_lowercase(), MAX_NAME_CHARS);
+        let name = truncate(&strip_json_debris(&t.name).to_lowercase(), MAX_NAME_CHARS);
         if !name.is_empty()
             && !learner.leans_on_misheard(&name)
             && !topics.iter().any(|k| k.name == name)
@@ -416,7 +416,7 @@ fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
 
     let mut vocabulary: Vec<VocabItem> = Vec::new();
     for v in raw.vocabulary {
-        let lemma = truncate(&v.lemma.trim().to_lowercase(), MAX_NAME_CHARS);
+        let lemma = truncate(&strip_json_debris(&v.lemma).to_lowercase(), MAX_NAME_CHARS);
         // Whole words only ("go" doesn't match "going"), never a possibly
         // misheard one.
         if lemma.is_empty() || !learner.said_clearly(&v.word) {
@@ -578,6 +578,20 @@ fn is_edge_punctuation(c: char) -> bool {
 /// Lowercase, keep letters/digits/apostrophes, collapse the rest to single
 /// spaces. Used to compare quotes with what Whisper transcribed, ignoring
 /// punctuation and case ("She don't" matches "she don't,").
+/// Trims `text` and cuts off JSON syntax the model sometimes leaks into a
+/// string value, like `what Lula said"}],`: Ollama's constrained decoding can
+/// let the model "close" the object inside the string. `"}`, `"]`, `}]` and
+/// `}}` don't occur in normal sentences, so everything from the first one on
+/// is debris.
+fn strip_json_debris(text: &str) -> &str {
+    let cut = ["\"}", "\"]", "}]", "}}"]
+        .iter()
+        .filter_map(|p| text.find(p))
+        .min()
+        .unwrap_or(text.len());
+    text[..cut].trim_end_matches([',', ' ']).trim()
+}
+
 fn normalize_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars().flat_map(char::to_lowercase) {
@@ -796,6 +810,27 @@ mod tests {
         );
 
         assert!(parse(json!({ "corrections": "none" }), &said()).is_err());
+    }
+
+    #[test]
+    fn strips_json_leaked_into_strings() {
+        assert_eq!(strip_json_debris(r#"what Lula said"}],"#), "what Lula said");
+        assert_eq!(
+            strip_json_debris(r#" I agree"},{"kind":"grammar" "#),
+            "I agree"
+        );
+        assert_eq!(
+            strip_json_debris(r#"say "hi" instead"#),
+            r#"say "hi" instead"#
+        );
+        assert_eq!(strip_json_debris("  I agree. "), "I agree.");
+
+        let a = parse(
+            output(vec![correction("I am agree", r#"I agree"}],"#, "be_agree")]),
+            &said(),
+        )
+        .unwrap();
+        assert_eq!(a.corrections[0].suggestion, "I agree");
     }
 
     #[test]
