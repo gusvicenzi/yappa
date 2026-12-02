@@ -43,6 +43,7 @@ whisper-rs = { version = "0.16.0", features = ["metal", "tracing_backend"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
 ort = "=2.0.0-rc.15"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+hound = "3.5.1"
 
 # macOS: read a mic's transport type (Bluetooth?), which cpal doesn't expose.
 # Already in the tree via cpal.
@@ -58,9 +59,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
-
-[dev-dependencies]
-hound = "3.5.1"
 
 # Dev builds: optimize the audio/ML dependencies even in debug mode.
 # Unoptimized whisper.cpp and FFT code are many times slower, which makes

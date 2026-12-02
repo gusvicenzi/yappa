@@ -45,7 +45,6 @@ pub struct LanguagePack {
     /// language ("ollama" = Phonon, "system" = OS voices).
     pub preferred_tts: &'static str,
     /// BCP-47 locales of the OS voices that suit this language.
-    #[allow(dead_code)] // read by SystemTts (M6.7)
     pub system_voice_locales: &'static [&'static str],
 }
 

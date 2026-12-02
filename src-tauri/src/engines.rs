@@ -89,10 +89,15 @@ fn build_tts(id: &str, settings: &Settings) -> AppResult<TtsRouter> {
     match id {
         "ollama" => {
             // Every engine this machine has; the router picks per language.
-            let engines: Vec<Arc<dyn TtsEngine>> = vec![Arc::new(OllamaTts::new(
+            #[allow(unused_mut)] // only pushed to on macOS
+            let mut engines: Vec<Arc<dyn TtsEngine>> = vec![Arc::new(OllamaTts::new(
                 &settings.llm.ollama_url,
                 &settings.tts.ollama_model,
             )?)];
+            // macOS voices (`say`) speak every language Phonon can't. Not on
+            // Windows yet: there the router says "no voice" and replies are text.
+            #[cfg(target_os = "macos")]
+            engines.push(Arc::new(crate::tts::system::SystemTts::default()));
             Ok(TtsRouter::new(engines, settings.tts.engine_by_lang.clone()))
         }
         "stub" => Ok(TtsRouter::only(Arc::new(StubTts))),

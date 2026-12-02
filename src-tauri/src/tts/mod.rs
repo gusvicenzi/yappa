@@ -3,6 +3,8 @@
 pub mod ollama;
 pub mod router;
 pub mod stub;
+#[cfg(target_os = "macos")]
+pub mod system;
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -28,7 +30,6 @@ pub struct TtsCapabilities {
 #[derive(Debug, Clone)]
 pub struct TtsOptions {
     /// The language being spoken (a `LanguagePack` code, e.g. "pt-BR").
-    #[allow(dead_code)] // read by engines that speak several languages (SystemTts, M6.7)
     pub lang: String,
     pub voice: Option<String>,
     /// 1.0 = normal. Ignored unless `capabilities().speed` is true.
