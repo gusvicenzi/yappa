@@ -12,6 +12,7 @@ pub mod languages;
 pub mod llm;
 pub mod models;
 pub mod profile;
+pub mod secrets;
 pub mod sessions;
 pub mod settings;
 pub mod speech;

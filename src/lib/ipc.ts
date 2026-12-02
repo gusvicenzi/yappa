@@ -319,6 +319,15 @@ export interface Voice {
   name: string;
 }
 
+/** Rust `secrets::PROVIDERS`: cloud services that take an API key. */
+export type CloudProvider = "google-tts";
+
+/** Rust `commands::secrets::CloudKeyStatus`. The key itself never leaves Rust. */
+export interface CloudKeyStatus {
+  provider: CloudProvider;
+  saved: boolean;
+}
+
 /** A voice engine that can speak a language (Rust `TtsEngineOption`). */
 export interface TtsEngineOption {
   id: string;
@@ -416,6 +425,12 @@ export const api = {
   deleteModel: (id: string) => invoke<void>("delete_model", { id }),
   /** The speech model each of the learner's languages uses. */
   listSpeechModelsByLang: () => invoke<LanguageSpeechModel[]>("list_speech_models_by_lang"),
+
+  /** Whether each cloud provider has an API key in the keychain (M8). */
+  cloudKeyStatus: () => invoke<CloudKeyStatus[]>("cloud_key_status"),
+  /** Save a provider's API key in the keychain, or remove it with `null`. */
+  setCloudKey: (provider: CloudProvider, key: string | null) =>
+    invoke<void>("set_cloud_key", { provider, key }),
 
   /** Target languages Yappa supports (not the learner's own languages). */
   listLanguages: () => invoke<SupportedLanguage[]>("list_languages"),

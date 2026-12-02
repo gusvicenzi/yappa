@@ -7,6 +7,7 @@ mod hardware;
 mod llm;
 mod menu;
 mod models;
+mod secrets;
 mod settings;
 mod state;
 mod stt;
@@ -110,6 +111,8 @@ pub fn run() {
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::app::get_app_info,
+            commands::secrets::cloud_key_status,
+            commands::secrets::set_cloud_key,
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::llm::list_llm_models,
