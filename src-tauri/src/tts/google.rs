@@ -478,6 +478,9 @@ mod tests {
             Err(_) => KeySource::Keychain,
         };
         let tts = GoogleTts::new(key).unwrap();
+        let t = std::time::Instant::now();
+        tts.key().await.unwrap();
+        println!("key read in {} ms", t.elapsed().as_millis());
         let stt = std::env::var("YAPPA_WHISPER_MODEL")
             .ok()
             .map(|m| crate::stt::whisper::WhisperStt::from_path(std::path::PathBuf::from(m)));
@@ -496,7 +499,10 @@ mod tests {
                 "Ciao, come stai? Che cosa hai fatto nel fine settimana?",
             ),
         ] {
+            let t = std::time::Instant::now();
+            println!("{}: listing voices…", pack.code);
             let voices = tts.voices(pack.code).await.unwrap();
+            println!("{}: voices in {} ms", pack.code, t.elapsed().as_millis());
             assert!(!voices.is_empty(), "{}: no voices", pack.code);
             let opts = TtsOptions {
                 lang: pack.code.into(),
