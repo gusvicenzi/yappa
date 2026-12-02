@@ -116,6 +116,8 @@ pub fn run() {
             commands::llm::check_llm,
             commands::profile::get_profile,
             commands::profile::update_profile,
+            commands::profile::set_active_language,
+            commands::profile::update_learner_language,
             commands::sessions::start_session,
             commands::sessions::end_session,
             commands::sessions::list_sessions,

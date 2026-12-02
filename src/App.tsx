@@ -82,7 +82,7 @@ function App() {
       const current = sessions.find((s) => s.id === active?.id);
       if (active && current && current.messageCount === 0) return;
       if (active && !active.endedAt) await api.endSession(active.id);
-      const session = await api.startSession();
+      const session = await api.startSession(profile?.targetLang ?? "en");
       setActive(session);
       setActiveModel(session.llmModel);
       refreshSessions();
@@ -100,7 +100,7 @@ function App() {
     setActive({
       id: item.id,
       profileId: profile?.id ?? "",
-      targetLang: profile?.targetLang ?? "en",
+      targetLang: item.targetLang,
       scenario: null,
       llmProvider: settings?.engines.llm ?? "",
       llmModel: item.llmModel,
@@ -127,7 +127,7 @@ function App() {
       <main className="flex min-w-0 flex-1 flex-col">
         <LlmBanner status={llm.status} checking={llm.checking} onRetry={() => void llm.recheck()} />
         {page === "progress" ? (
-          <ProgressPage />
+          <ProgressPage targetLang={profile?.targetLang ?? "en"} />
         ) : page === "models" && settings ? (
           <ModelsPage settings={settings} />
         ) : active && !active.endedAt ? (

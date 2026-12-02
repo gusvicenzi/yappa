@@ -87,9 +87,9 @@ pub async fn analyze_message(
     message_id: &str,
 ) -> AppResult<()> {
     let input = repo::load_input(db, message_id).await?;
-    let mut profile = profiles::get(db, &input.profile_id).await?;
-    // Analyze in the session's language, even if the profile changed since.
-    profile.target_lang = input.target_lang.clone();
+    // Analyze in the session's language and at its level, even if the
+    // learner switched the active language since.
+    let profile = profiles::for_language(db, &input.profile_id, &input.target_lang).await?;
     let known = repo::known_patterns(db, &input.profile_id, &input.target_lang).await?;
     // Spoken messages carry word confidence, so misheard words are spared.
     let words = messages::words_for_message(db, message_id).await?;

@@ -96,6 +96,41 @@ pub async fn get(pool: &SqlitePool, id: &str) -> AppResult<Profile> {
 
 pub const CEFR_LEVELS: [&str; 6] = ["A1", "A2", "B1", "B2", "C1", "C2"];
 
+/// Level used when a session's language has no `learner_languages` row.
+const FALLBACK_LEVEL: &str = "B1";
+
+/// The profile as prompts should see it for a session in `lang`: the
+/// session's language and **that** language's level, whatever the active
+/// language is now. A missing level row shouldn't happen; if it does, the
+/// turn still runs at B1 and a warning is logged.
+pub async fn for_language(pool: &SqlitePool, id: &str, lang: &str) -> AppResult<Profile> {
+    let mut profile = get(pool, id).await?;
+    profile.cefr_level = match learner_languages::get(pool, id, lang).await {
+        Ok(l) => l.cefr_level,
+        Err(AppError::NotFound(_)) => {
+            tracing::warn!(profile = %id, lang, "no learner_languages row; using {FALLBACK_LEVEL}");
+            FALLBACK_LEVEL.into()
+        }
+        Err(e) => return Err(e),
+    };
+    profile.target_lang = lang.into();
+    Ok(profile)
+}
+
+/// Make `lang` the active language. It must be one of the learner's languages.
+pub async fn set_active_language(pool: &SqlitePool, id: &str, lang: &str) -> AppResult<Profile> {
+    learner_languages::require(pool, id, lang).await?;
+    let res = sqlx::query("UPDATE learner_profile SET target_lang = ? WHERE id = ?")
+        .bind(lang)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("profile {id}")));
+    }
+    get(pool, id).await
+}
+
 /// Update the learner-editable fields: the native language (global) and the
 /// level of the **active** language (stored in `learner_languages`).
 pub async fn update(
@@ -207,12 +242,11 @@ mod tests {
         learner_languages::add(&pool, &p.id, "es", "A2")
             .await
             .unwrap();
-        // Switch the active language by hand (set_active_language is M6.2).
-        sqlx::query("UPDATE learner_profile SET target_lang = 'es' WHERE id = ?")
-            .bind(&p.id)
-            .execute(&pool)
-            .await
-            .unwrap();
+        let active = set_active_language(&pool, &p.id, "es").await.unwrap();
+        assert_eq!(
+            (active.target_lang.as_str(), active.cefr_level.as_str()),
+            ("es", "A2")
+        );
         assert_eq!(get(&pool, &p.id).await.unwrap().cefr_level, "A2");
 
         update(&pool, &p.id, "und", "B2").await.unwrap();
@@ -229,6 +263,68 @@ mod tests {
                 .unwrap()
                 .cefr_level,
             "B1"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_active_language_requires_a_learner_language() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let p = ensure_default(&pool).await.unwrap();
+        assert_eq!(
+            set_active_language(&pool, &p.id, "es")
+                .await
+                .unwrap_err()
+                .kind(),
+            "invalid"
+        );
+        assert_eq!(get(&pool, &p.id).await.unwrap().target_lang, "en");
+        learner_languages::add(&pool, &p.id, "es", "A1")
+            .await
+            .unwrap();
+        assert_eq!(
+            set_active_language(&pool, &p.id, "es")
+                .await
+                .unwrap()
+                .target_lang,
+            "es"
+        );
+        assert_eq!(
+            set_active_language(&pool, "nope", "es")
+                .await
+                .unwrap_err()
+                .kind(),
+            "invalid",
+            "unknown profile has no languages"
+        );
+    }
+
+    #[tokio::test]
+    async fn for_language_uses_that_languages_level() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let p = ensure_default(&pool).await.unwrap();
+        update(&pool, &p.id, "pt", "B2").await.unwrap(); // en = B2
+        learner_languages::add(&pool, &p.id, "es", "A1")
+            .await
+            .unwrap();
+
+        // Active language is en, but an es session sees A1.
+        let es = for_language(&pool, &p.id, "es").await.unwrap();
+        assert_eq!(
+            (es.target_lang.as_str(), es.cefr_level.as_str()),
+            ("es", "A1")
+        );
+        // And the other way round once es is active.
+        set_active_language(&pool, &p.id, "es").await.unwrap();
+        let en = for_language(&pool, &p.id, "en").await.unwrap();
+        assert_eq!(
+            (en.target_lang.as_str(), en.cefr_level.as_str()),
+            ("en", "B2")
+        );
+        // A language without a row falls back to B1 instead of failing.
+        let it = for_language(&pool, &p.id, "it").await.unwrap();
+        assert_eq!(
+            (it.target_lang.as_str(), it.cefr_level.as_str()),
+            ("it", "B1")
         );
     }
 }

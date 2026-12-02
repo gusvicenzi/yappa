@@ -60,6 +60,22 @@ pub async fn get(pool: &SqlitePool, profile_id: &str, lang: &str) -> AppResult<L
     .ok_or_else(|| AppError::NotFound(format!("language '{lang}' for profile {profile_id}")))
 }
 
+/// Like [`get`], but a missing row is an `Invalid` error with a message the
+/// UI can show: used where the caller names a language (start a session,
+/// switch the active language) and it must be one the learner has added.
+pub async fn require(
+    pool: &SqlitePool,
+    profile_id: &str,
+    lang: &str,
+) -> AppResult<LearnerLanguage> {
+    match get(pool, profile_id, lang).await {
+        Err(AppError::NotFound(_)) => Err(AppError::Invalid(format!(
+            "'{lang}' is not one of your languages. Add it first."
+        ))),
+        other => other,
+    }
+}
+
 /// Add a language. Adding one the learner already has is an `Invalid` error
 /// (not a silent no-op), so a caller can never overwrite an existing level by
 /// accident; use [`update_level`] to change it.

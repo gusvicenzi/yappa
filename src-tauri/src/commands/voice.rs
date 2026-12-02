@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::audio::capture;
 use crate::db::messages::Message;
-use crate::db::profiles;
+use crate::db::sessions;
 use crate::error::{AppError, AppResult};
 use crate::models;
 use crate::state::AppState;
@@ -45,8 +45,11 @@ struct VadState {
 pub async fn start_recording(
     app: AppHandle,
     state: State<'_, AppState>,
+    session_id: String,
     hands_free: bool,
 ) -> AppResult<()> {
+    // The model must handle the session's language, not the active one.
+    let session = sessions::get(&state.db, &session_id).await?;
     if !hands_free {
         // The learner is talking: the tutor stops (no talking over each other).
         state.speaker.stop();
@@ -64,9 +67,8 @@ pub async fn start_recording(
     }
     if settings.engines.stt == whisper::ID {
         // An English-only (".en") model can't transcribe other languages.
-        let profile = profiles::ensure_default(&state.db).await?;
         if let Some(entry) = models::registry::find(&settings.stt.whisper_model)
-            && !entry.supports(&profile.target_lang)
+            && !entry.supports(&session.target_lang)
         {
             return Err(AppError::Invalid(format!(
                 "{} only understands English. Pick a multilingual speech model in Settings.",

@@ -4,16 +4,16 @@ import { api, errorMessage, type PatternStatus, type ProgressSummary } from "../
 /** Days shown in the practice chart. Matches the backend's window. */
 const CHART_DAYS = 30;
 
-export function ProgressPage() {
+export function ProgressPage({ targetLang }: { targetLang: string }) {
   const [data, setData] = useState<ProgressSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api
-      .getProgressSummary()
+      .getProgressSummary(targetLang)
       .then(setData)
       .catch((e: unknown) => setError(errorMessage(e)));
-  }, []);
+  }, [targetLang]);
 
   if (error) {
     return (

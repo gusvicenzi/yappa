@@ -19,9 +19,12 @@ pub async fn get_session_corrections(
     analysis::corrections_for_session(&state.db, &session_id).await
 }
 
-/// Everything the Progress page shows, for the learner's current language.
+/// Everything the Progress page shows, for one of the learner's languages.
 #[tauri::command]
-pub async fn get_progress_summary(state: State<'_, AppState>) -> AppResult<ProgressSummary> {
+pub async fn get_progress_summary(
+    state: State<'_, AppState>,
+    target_lang: String,
+) -> AppResult<ProgressSummary> {
     let profile = profiles::ensure_default(&state.db).await?;
-    progress::summary(&state.db, &profile.id, &profile.target_lang).await
+    progress::summary(&state.db, &profile.id, &target_lang).await
 }

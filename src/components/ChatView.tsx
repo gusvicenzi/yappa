@@ -188,7 +188,7 @@ export function ChatView({
     setNotice(null);
     setPhase("recording");
     try {
-      await api.startRecording();
+      await api.startRecording(sessionId);
     } catch (err) {
       toast.error(errorMessage(err));
       setPhase("idle");
@@ -205,7 +205,7 @@ export function ChatView({
     if (opening.current) return;
     opening.current = true;
     try {
-      await api.startRecording(true);
+      await api.startRecording(sessionId, true);
       if (handsFreeRef.current) setPhase("listening");
       else await api.cancelRecording(); // switched off while opening
     } catch (err) {
@@ -215,7 +215,7 @@ export function ChatView({
     } finally {
       opening.current = false;
     }
-  }, [onHandsFreeChange]);
+  }, [onHandsFreeChange, sessionId]);
 
   // Re-open the mic whenever hands-free is on and nothing else is going on.
   // (From a timer so the effect itself sets no state.)

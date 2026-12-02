@@ -203,7 +203,7 @@ Typed text has no confidence data, so it is unaffected.
 
 **Pattern status (M4.5, `tutor/patterns.rs`).** A pattern's status is computed from its *clean turns*: analyzed learner messages after its `last_seen` that have at least `minWords` words. With the defaults, 8 clean turns makes it `improving` and 25 makes it `mastered`. A new occurrence resets it to `active`. The thresholds live in the `patterns` settings section (`PatternRule`), which has no UI yet. Statuses are recomputed inside `save`'s transaction. `first_seen`/`last_seen` use the message's own `created_at`, not the analysis time.
 
-**Progress page (M4.7, `db/progress.rs`).** `get_progress_summary` returns totals, the top 10 patterns, the top 15 topics, the 40 newest words, and the last 30 days of sessions, all for the profile's current language. Sessions are returned as raw points, and the UI groups them by *local* day, because SQL only knows UTC.
+**Progress page (M4.7, `db/progress.rs`).** `get_progress_summary` returns totals, the top 10 patterns, the top 15 topics, the 40 newest words, and the last 30 days of sessions, all for the `target_lang` the UI passes (the active language). Sessions are returned as raw points, and the UI groups them by *local* day, because SQL only knows UTC.
 
 **Session summary (M4.8, `tutor/summary.rs`, `prompts/session_summary_v1.md`).** `end_session` only marks the session ended and nudges the background worker, so it never waits on the LLM. After processing pending analyses, the worker summarizes sessions that meet all of these conditions:
 - the session ended in the last 7 days and has no summary;
@@ -246,7 +246,7 @@ Limits:
 | Balanced | 14–30 GiB | `whisper-small.en` | ≤ 9.5B |
 | Quality | ≥ 30 GiB | `whisper-medium.en` (1.5 GB) | ≤ 14.5B |
 
-Presets name English-only (`.en`) Whisper models for English. From M6 each preset also has `whisper_multilingual` (Light `whisper-small`, Balanced and Quality `whisper-large-v3-turbo-q5_0`), used for the other languages. The catalog also has multilingual models: `whisper-base`, `whisper-small`, `whisper-large-v3-turbo-q5_0` (574 MB, the pick for other languages on Apple Silicon) and `whisper-large-v3-turbo`. Each catalog entry lists the languages it handles (`*` = any), and `start_recording` refuses a model that doesn't support the profile's `target_lang`. When a second language ships, the presets should pick a multilingual model for it.
+Presets name English-only (`.en`) Whisper models for English. From M6 each preset also has `whisper_multilingual` (Light `whisper-small`, Balanced and Quality `whisper-large-v3-turbo-q5_0`), used for the other languages. The catalog also has multilingual models: `whisper-base`, `whisper-small`, `whisper-large-v3-turbo-q5_0` (574 MB, the pick for other languages on Apple Silicon) and `whisper-large-v3-turbo`. Each catalog entry lists the languages it handles (`*` = any), and `start_recording` refuses a model that doesn't support the session's `target_lang`. When a second language ships, the presets should pick a multilingual model for it.
 
 Without GPU speech (Whisper uses Metal only on Apple Silicon) or with fewer than 6 cores, the recommendation steps down one tier. The budget caps even Quality at a mid-sized model, because a conversation needs quick replies. Presets don't name Ollama tags, which change too often. Instead, `pick_llm` suggests the largest *installed* chat model (by Ollama's `parameter_size`) that fits the budget and is at least 1B. `run_hardware_check` returns the hardware, the recommendation, every preset with its suggestion, and `llmError` when Ollama can't be reached, so the wizard still works without Ollama.
 
@@ -268,21 +268,21 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `get_settings` / `update_settings` | typed settings | – |
 | `list_llm_models` | Ollama `/api/tags` | – |
 | `check_llm` | is the LLM provider reachable? (`LlmStatus`, never fails; drives the banner, M5.6) | – |
-| `start_session` / `end_session` / `list_sessions` / `get_session_messages` | conversation lifecycle | – |
+| `start_session(target_lang)` / `end_session` / `list_sessions` / `get_session_messages` | conversation lifecycle; `target_lang` must be a learner language (M6) | – |
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
-| `start_recording(hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
+| `start_recording(session_id, hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
 | `stop_playback` | interrupt TTS | – |
 | `list_models` / `get_models_overview` / `download_model(id)` / `delete_model(id)` | model manager (overview: install dates + disk usage, M5.5) | event `models://progress` |
-| `get_session_corrections(session_id)` / `get_progress_summary` | M4 | – |
+| `get_session_corrections(session_id)` / `get_progress_summary(target_lang)` | M4 | – |
 | `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |
 | `list_languages` | supported packs: code, name, native name, flag (M6) | – |
-| `list_learner_languages` / `add_learner_language(lang, cefr)` / `update_learner_language(lang, cefr)` / `set_active_language(lang)` | per-language levels, active section (M6) | – |
+| `list_learner_languages` / `add_learner_language(lang, cefr)` / `update_learner_language(target_lang, cefr_level)` → `LearnerLanguage` / `set_active_language(target_lang)` → `Profile` | per-language levels, active section (M6; the last two since M6.2) | – |
 
-M6 signature changes: `start_session(target_lang)`, `get_progress_summary(target_lang)`, `get_tts_info(lang)`, `preview_voice(lang, voice)` and `start_recording(session_id, hands_free)`. `SessionListItem` gains `targetLang`. TS mirrors in `src/lib/ipc.ts`:
+M6 signature changes: `start_session(target_lang)`, `get_progress_summary(target_lang)` and `start_recording(session_id, hands_free)` (done in M6.2), then `get_tts_info(lang)` and `preview_voice(lang, voice)` (M6.6). `SessionListItem` gains `targetLang`. Prompts (tutor, analysis, summary) get the profile through `profiles::for_language(profile_id, session.target_lang)`, which carries that language's level and falls back to B1 with a warning if the row is missing. TS mirrors in `src/lib/ipc.ts`:
 
 ```ts
 export interface LanguageInfo { code: string; name: string; nativeName: string; flag: string }
-export interface LearnerLanguage { targetLang: string; cefrLevel: CefrLevel; addedAt: string; lastUsedAt: string | null }
+export interface LearnerLanguage { profileId: string; targetLang: string; cefrLevel: CefrLevel; addedAt: string; lastUsedAt: string | null }
 // Profile.targetLang = active language; Profile.cefrLevel = that language's level (compat)
 // SessionListItem.targetLang: string
 // Settings.stt.modelByLang / tts.engineByLang / tts.voiceByLang: Record<string, string>

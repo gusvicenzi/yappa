@@ -7,20 +7,21 @@ use crate::error::{AppError, AppResult};
 use crate::settings;
 use crate::state::AppState;
 
-/// Start a new practice session with the current profile and LLM settings.
+/// Start a new practice session in `target_lang` (one of the learner's
+/// languages) with the current LLM settings.
 #[tauri::command]
-pub async fn start_session(state: State<'_, AppState>) -> AppResult<Session> {
+pub async fn start_session(state: State<'_, AppState>, target_lang: String) -> AppResult<Session> {
     let profile = profiles::ensure_default(&state.db).await?;
     let settings = settings::load(&state.db).await?;
     let model = settings
         .llm
         .model
         .ok_or_else(|| AppError::Invalid("Pick a model in Settings first.".into()))?;
-    sessions::create(
+    sessions::start(
         &state.db,
         NewSession {
             profile_id: &profile.id,
-            target_lang: &profile.target_lang,
+            target_lang: &target_lang,
             llm_provider: &settings.engines.llm,
             llm_model: &model,
         },

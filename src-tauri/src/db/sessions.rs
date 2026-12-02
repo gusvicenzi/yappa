@@ -3,7 +3,7 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::db::{new_id, now};
+use crate::db::{learner_languages, new_id, now};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -25,6 +25,8 @@ pub struct Session {
 #[serde(rename_all = "camelCase")]
 pub struct SessionListItem {
     pub id: String,
+    /// The session's language; the sidebar groups sessions by it (M6).
+    pub target_lang: String,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub llm_model: String,
@@ -55,6 +57,15 @@ pub async fn create(pool: &SqlitePool, new: NewSession<'_>) -> AppResult<Session
     .bind(now())
     .fetch_one(pool)
     .await?;
+    Ok(session)
+}
+
+/// Start a session in one of the learner's languages: an unknown language is
+/// an `Invalid` error, and a valid one gets its `last_used_at` touched.
+pub async fn start(pool: &SqlitePool, new: NewSession<'_>) -> AppResult<Session> {
+    learner_languages::require(pool, new.profile_id, new.target_lang).await?;
+    let session = create(pool, new).await?;
+    learner_languages::touch(pool, &session.profile_id, &session.target_lang).await?;
     Ok(session)
 }
 
@@ -111,7 +122,7 @@ pub async fn needing_summary(pool: &SqlitePool, since: &str) -> AppResult<Vec<St
 /// Newest first.
 pub async fn list(pool: &SqlitePool, profile_id: &str) -> AppResult<Vec<SessionListItem>> {
     let rows = sqlx::query_as::<_, SessionListItem>(
-        "SELECT s.id, s.started_at, s.ended_at, s.llm_model, \
+        "SELECT s.id, s.target_lang, s.started_at, s.ended_at, s.llm_model, \
            (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count, \
            (SELECT m.text FROM messages m WHERE m.session_id = s.id AND m.role = 'user' \
               ORDER BY m.seq LIMIT 1) AS first_user_text, s.summary \
@@ -170,6 +181,40 @@ pub(crate) mod tests {
         assert_eq!(items[0].message_count, 2);
         assert_eq!(items[0].first_user_text.as_deref(), Some("I goes home"));
         assert_eq!(items[0].summary, None);
+        assert_eq!(items[0].target_lang, "en");
+    }
+
+    #[tokio::test]
+    async fn start_requires_a_learner_language_and_touches_it() {
+        let (pool, s) = setup().await;
+        let new = |lang| NewSession {
+            profile_id: &s.profile_id,
+            target_lang: lang,
+            llm_provider: "stub",
+            llm_model: "stub",
+        };
+        assert_eq!(start(&pool, new("es")).await.unwrap_err().kind(), "invalid");
+        assert_eq!(list(&pool, &s.profile_id).await.unwrap().len(), 1);
+
+        learner_languages::add(&pool, &s.profile_id, "es", "A1")
+            .await
+            .unwrap();
+        let es = start(&pool, new("es")).await.unwrap();
+        assert_eq!(es.target_lang, "es");
+        let row = learner_languages::get(&pool, &s.profile_id, "es")
+            .await
+            .unwrap();
+        assert!(row.last_used_at.is_some());
+
+        // The list still has every session, each with its language.
+        let mut langs: Vec<String> = list(&pool, &s.profile_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.target_lang)
+            .collect();
+        langs.sort();
+        assert_eq!(langs, ["en", "es"]);
     }
 
     #[tokio::test]

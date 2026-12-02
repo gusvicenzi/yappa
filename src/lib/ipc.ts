@@ -37,6 +37,15 @@ export interface Profile {
   createdAt: string;
 }
 
+/** Rust `db::learner_languages::LearnerLanguage`: one language the learner studies. */
+export interface LearnerLanguage {
+  profileId: string;
+  targetLang: string;
+  cefrLevel: CefrLevel;
+  addedAt: string;
+  lastUsedAt: string | null;
+}
+
 export interface AppInfo {
   version: string;
   dataDir: string;
@@ -148,6 +157,8 @@ export interface Session {
 
 export interface SessionListItem {
   id: string;
+  /** The session's language (fixed for its lifetime). */
+  targetLang: string;
   startedAt: string;
   endedAt: string | null;
   llmModel: string;
@@ -328,8 +339,13 @@ export const api = {
   getProfile: () => invoke<Profile>("get_profile"),
   updateProfile: (nativeLang: string, cefrLevel: CefrLevel) =>
     invoke<Profile>("update_profile", { nativeLang, cefrLevel }),
+  /** Make one of the learner's languages the active one. */
+  setActiveLanguage: (targetLang: string) => invoke<Profile>("set_active_language", { targetLang }),
+  updateLearnerLanguage: (targetLang: string, cefrLevel: CefrLevel) =>
+    invoke<LearnerLanguage>("update_learner_language", { targetLang, cefrLevel }),
 
-  startSession: () => invoke<Session>("start_session"),
+  /** `targetLang` must be one of the learner's languages. */
+  startSession: (targetLang: string) => invoke<Session>("start_session", { targetLang }),
   endSession: (sessionId: string) => invoke<Session>("end_session", { sessionId }),
   listSessions: () => invoke<SessionListItem[]>("list_sessions"),
   getSessionMessages: (sessionId: string) =>
@@ -338,15 +354,20 @@ export const api = {
   getSessionWords: (sessionId: string) => invoke<MessageWord[]>("get_session_words", { sessionId }),
   getSessionCorrections: (sessionId: string) =>
     invoke<Correction[]>("get_session_corrections", { sessionId }),
-  getProgressSummary: () => invoke<ProgressSummary>("get_progress_summary"),
+  getProgressSummary: (targetLang: string) =>
+    invoke<ProgressSummary>("get_progress_summary", { targetLang }),
 
   getTtsInfo: () => invoke<TtsInfo>("get_tts_info"),
   stopPlayback: () => invoke<void>("stop_playback"),
   /** Say a sample sentence in `voice` (null = engine default). */
   previewVoice: (voice: string | null) => invoke<void>("preview_voice", { voice }),
 
-  /** Hands-free: the mic waits for speech, and `vad://state` reports when it ends. */
-  startRecording: (handsFree = false) => invoke<void>("start_recording", { handsFree }),
+  /**
+   * The speech model is checked against the session's language.
+   * Hands-free: the mic waits for speech, and `vad://state` reports when it ends.
+   */
+  startRecording: (sessionId: string, handsFree = false) =>
+    invoke<void>("start_recording", { sessionId, handsFree }),
   cancelRecording: () => invoke<void>("cancel_recording"),
   /** Resolves with the tutor reply, or null if no speech was recognized. */
   stopRecording: (sessionId: string, onEvent: (e: TurnEvent) => void) => {

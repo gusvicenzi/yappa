@@ -157,7 +157,9 @@ async fn stream_reply(
     speech: Option<&dyn SentenceSink>,
     emit: &impl Fn(TurnEvent),
 ) -> AppResult<Message> {
-    let profile = profiles::get(db, &session.profile_id).await?;
+    // The session's language and its level, even if the learner has since
+    // switched the active language.
+    let profile = profiles::for_language(db, &session.profile_id, &session.target_lang).await?;
     let history = messages::list(db, &session.id).await?;
     let mut chat = vec![ChatMessage {
         role: ChatRole::System,
@@ -285,6 +287,58 @@ mod tests {
 
         let saved = messages::list(&pool, &s.id).await.unwrap();
         assert_eq!(saved.len(), 2);
+    }
+
+    /// Records the system prompt of every request, then answers like `StubLlm`.
+    #[derive(Default)]
+    struct PromptRecorder(Mutex<Vec<String>>);
+
+    // Rust note: `#[async_trait]` lets a trait have `async fn` methods that
+    // work behind `dyn LlmProvider` (it boxes the returned future).
+    #[async_trait::async_trait]
+    impl LlmProvider for PromptRecorder {
+        fn id(&self) -> &'static str {
+            "recorder"
+        }
+        async fn list_models(&self) -> AppResult<Vec<crate::llm::ModelInfo>> {
+            StubLlm.list_models().await
+        }
+        async fn chat_stream(&self, req: ChatRequest) -> AppResult<crate::llm::ChatStream> {
+            self.0.lock().unwrap().push(req.messages[0].content.clone());
+            StubLlm.chat_stream(req).await
+        }
+        async fn chat_json(
+            &self,
+            req: ChatRequest,
+            schema: serde_json::Value,
+        ) -> AppResult<serde_json::Value> {
+            StubLlm.chat_json(req, schema).await
+        }
+    }
+
+    #[tokio::test]
+    async fn prompt_uses_the_session_languages_level() {
+        use crate::db::learner_languages;
+        let (pool, s) = setup().await; // an "en" session
+        profiles::update(&pool, &s.profile_id, "pt", "B2")
+            .await
+            .unwrap(); // en = B2
+        // A test-only second language at A1, made active: the en session
+        // must still be prompted at B2.
+        learner_languages::add(&pool, &s.profile_id, "es", "A1")
+            .await
+            .unwrap();
+        profiles::set_active_language(&pool, &s.profile_id, "es")
+            .await
+            .unwrap();
+
+        let llm = PromptRecorder::default();
+        text_turn(&pool, &llm, &s.id, "hi", None, |_| {})
+            .await
+            .unwrap();
+        let prompts = llm.0.into_inner().unwrap();
+        assert!(prompts[0].contains("level is B2"), "{}", prompts[0]);
+        assert!(!prompts[0].contains("A1"));
     }
 
     #[tokio::test]

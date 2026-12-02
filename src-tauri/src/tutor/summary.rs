@@ -29,8 +29,8 @@ pub async fn summarize_session(
     session_id: &str,
 ) -> AppResult<String> {
     let session = sessions::get(db, session_id).await?;
-    let mut profile = profiles::get(db, &session.profile_id).await?;
-    profile.target_lang = session.target_lang.clone();
+    // The session's language and its level (not the active language's).
+    let profile = profiles::for_language(db, &session.profile_id, &session.target_lang).await?;
 
     let history = messages::list(db, session_id).await?;
     let start = history.len().saturating_sub(MAX_TRANSCRIPT_MESSAGES);
