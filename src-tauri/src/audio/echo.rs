@@ -1,0 +1,443 @@
+//! Echo measurement harness (M7.1): how much of the tutor's own voice does
+//! the mic hear, and would the barge-in rule mistake it for the learner?
+//!
+//! A `Rig` is one audio path (today's raw cpal + rodio, or an
+//! echo-cancelled one). The live test plays tutor replies through it while
+//! recording the mic, runs Silero over the recording, and reports:
+//! - the peak speech probability and the longest run at or above
+//!   `bargeInThreshold` while the tutor talks (plus `ECHO_TAIL`),
+//! - how many `SpeechStart` events the barge-in rule fires on its own voice
+//!   (false barge-ins), and
+//! - for replies where a second voice talks over the tutor (a stand-in for
+//!   the learner, played as "other audio"), how long detection takes.
+//!
+//! ```sh
+//! cargo test live_echo -- --ignored --nocapture
+//! ```
+//!
+//! Pass bar for echo cancellation: no false starts over ~10 replies at
+//! normal volume, and talk-over detected within ~600 ms.
+
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use crate::audio::resample::{WHISPER_SAMPLE_RATE, resample_mono};
+use crate::error::AppResult;
+use crate::tts::AudioClip;
+use crate::vad::{
+    ECHO_TAIL, FRAME_MS, FRAME_SAMPLES, Listen, SpeechModel, VadEvent, VadMachine, VadSettings,
+};
+
+/// One recorded run: the mic audio plus where things happened in it.
+#[derive(Debug, Default)]
+pub struct Take {
+    pub mic: Vec<f32>,
+    pub rate: u32,
+    /// Mic-timeline sample ranges during which a tutor reply played.
+    pub replies: Vec<Range<usize>>,
+    /// Mic-timeline sample at which the stand-in learner started talking.
+    pub learner: Vec<usize>,
+    /// The tutor's audio at the mic rate, placed where it was queued
+    /// (silence elsewhere): the reference a software canceller needs.
+    pub reference: Vec<f32>,
+}
+
+/// What the barge-in rule would have done.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Report {
+    /// Replies with no one talking over them.
+    pub quiet_replies: usize,
+    /// Highest speech probability during quiet replies.
+    pub peak: f32,
+    /// Longest run of frames ≥ `barge_in_threshold` during quiet replies.
+    pub longest_run_ms: u32,
+    /// `SpeechStart`s the barge-in rule fired on the tutor's own voice.
+    pub false_starts: usize,
+    /// Per talk-over reply: ms from the learner starting to `SpeechStart`
+    /// (`None` = never detected).
+    pub talk_over_ms: Vec<Option<u32>>,
+}
+
+impl std::fmt::Display for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let talk = self
+            .talk_over_ms
+            .iter()
+            .map(|ms| ms.map_or("missed".into(), |ms| format!("{ms} ms")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(
+            f,
+            "{} quiet replies: peak {:.2}, longest run ≥ threshold {} ms, false barge-ins {} | talk-over: {}",
+            self.quiet_replies, self.peak, self.longest_run_ms, self.false_starts, talk
+        )
+    }
+}
+
+/// Silero probability per 32 ms frame (16 kHz) over a whole recording.
+pub fn probabilities(model: &mut dyn SpeechModel, mic: &[f32], rate: u32) -> AppResult<Vec<f32>> {
+    let audio = resample_mono(mic, rate, WHISPER_SAMPLE_RATE)?;
+    let (frames, _) = audio.as_chunks::<FRAME_SAMPLES>();
+    frames
+        .iter()
+        .map(|frame| model.probability(frame))
+        .collect()
+}
+
+/// Score a take from its per-frame probabilities (see `probabilities`).
+pub fn report(probs: &[f32], take: &Take, cfg: &VadSettings) -> Report {
+    let cfg = cfg.sanitized();
+    let frame_of = |sample: usize| -> usize {
+        (sample as u128 * WHISPER_SAMPLE_RATE as u128
+            / take.rate.max(1) as u128
+            / FRAME_SAMPLES as u128) as usize
+    };
+    let tail_frames = (ECHO_TAIL.as_millis() as u32).div_ceil(FRAME_MS) as usize;
+    let mut out = Report::default();
+
+    for reply in &take.replies {
+        let first = frame_of(reply.start).min(probs.len());
+        let last = (frame_of(reply.end) + tail_frames).min(probs.len());
+        let onset = take
+            .learner
+            .iter()
+            .find(|&&s| reply.contains(&s))
+            .map(|&s| frame_of(s));
+        // A fresh machine per reply, in the mode the app uses over the tutor.
+        let mut machine = VadMachine::new(&cfg);
+        let mut detected = None;
+        let mut run = 0u32;
+        for (i, &p) in probs[first..last].iter().enumerate() {
+            let frame = first + i;
+            let started = machine.update(p, Listen::OverTutor) == Some(VadEvent::SpeechStart);
+            match onset {
+                Some(onset) if frame >= onset => {
+                    if started && detected.is_none() {
+                        detected = Some((frame + 1 - onset) as u32 * FRAME_MS);
+                    }
+                }
+                _ => {
+                    // Only the tutor is talking here (a quiet reply, or
+                    // before the learner cut in).
+                    out.false_starts += usize::from(started);
+                    if onset.is_none() {
+                        out.peak = out.peak.max(p);
+                        run = if p >= cfg.barge_in_threshold {
+                            run + FRAME_MS
+                        } else {
+                            0
+                        };
+                        out.longest_run_ms = out.longest_run_ms.max(run);
+                    }
+                }
+            }
+        }
+        match onset {
+            Some(_) => out.talk_over_ms.push(detected),
+            None => out.quiet_replies += 1,
+        }
+    }
+    out
+}
+
+/// An audio path under test.
+pub trait Rig {
+    /// The mic's sample rate.
+    fn rate(&self) -> u32;
+    /// Mic samples received so far (the take's timeline).
+    fn mic_position(&self) -> usize;
+    /// Queue a tutor clip (the canceller's reference, if any).
+    fn play_tutor(&self, clip: AudioClip);
+    fn tutor_playing(&self) -> bool;
+    /// Play the stand-in learner (not part of any reference).
+    fn play_learner(&self, clip: AudioClip);
+    /// Stop and return the mic audio from the start.
+    fn finish(self: Box<Self>) -> Vec<f32>;
+}
+
+/// Plays `quiet` replies with nobody talking, then `talk_over` replies with
+/// `learner` cutting in 40% of the way through each. Returns the take.
+pub fn record(
+    rig: Box<dyn Rig>,
+    quiet: &[AudioClip],
+    talk_over: &[AudioClip],
+    learner: &AudioClip,
+) -> AppResult<Take> {
+    let rate = rig.rate();
+    let mut take = Take {
+        rate,
+        ..Take::default()
+    };
+    let mut place_reference = |at: usize, clip: &AudioClip| -> AppResult<()> {
+        let samples = resample_mono(&clip.samples, clip.sample_rate, rate)?;
+        if take.reference.len() < at + samples.len() {
+            take.reference.resize(at + samples.len(), 0.0);
+        }
+        take.reference[at..at + samples.len()].copy_from_slice(&samples);
+        Ok(())
+    };
+    let mut replies = Vec::new();
+    let mut learner_at = Vec::new();
+
+    // Let the mic settle (and the first callbacks arrive).
+    std::thread::sleep(Duration::from_millis(800));
+    let clips = quiet
+        .iter()
+        .map(|c| (c, false))
+        .chain(talk_over.iter().map(|c| (c, true)));
+    for (clip, cut_in) in clips {
+        let start = rig.mic_position();
+        place_reference(start, clip)?;
+        rig.play_tutor(clip.clone());
+        if cut_in {
+            std::thread::sleep(Duration::from_millis(clip.duration_ms() * 2 / 5));
+            learner_at.push(rig.mic_position());
+            rig.play_learner(learner.clone());
+        }
+        while rig.tutor_playing() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        replies.push(start..rig.mic_position());
+        // A gap like the learner thinking, long enough for any echo to die.
+        std::thread::sleep(Duration::from_millis(if cut_in { 2_500 } else { 1_000 }));
+    }
+    take.mic = rig.finish();
+    take.replies = replies;
+    take.learner = learner_at;
+    Ok(take)
+}
+
+/// Counts mic samples as they arrive, for `Rig::mic_position`.
+#[derive(Clone, Default)]
+pub struct Counter(Arc<AtomicUsize>);
+
+impl Counter {
+    pub fn add(&self, n: usize) {
+        self.0.fetch_add(n, Ordering::SeqCst);
+    }
+
+    pub fn get(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Today's path: rodio plays, cpal records, nothing cancels the echo.
+pub struct RawRig {
+    tutor: crate::audio::playback::Playback,
+    learner: crate::audio::playback::Playback,
+    recording: crate::audio::capture::Recording,
+    collector: std::thread::JoinHandle<Vec<f32>>,
+    counter: Counter,
+}
+
+impl RawRig {
+    pub fn start() -> AppResult<Self> {
+        use crate::audio::{capture, playback::Playback};
+        let (tap, chunks) = std::sync::mpsc::channel::<Vec<f32>>();
+        let recording = capture::start(None, Box::new(|_| {}), Some(tap), None)?;
+        let counter = Counter::default();
+        let c2 = counter.clone();
+        let collector = std::thread::spawn(move || {
+            let mut mic = Vec::new();
+            for chunk in chunks {
+                c2.add(chunk.len());
+                mic.extend(chunk);
+            }
+            mic
+        });
+        Ok(Self {
+            tutor: Playback::new(Arc::new(|_| {})),
+            learner: Playback::new(Arc::new(|_| {})),
+            recording,
+            collector,
+            counter,
+        })
+    }
+}
+
+impl Rig for RawRig {
+    fn rate(&self) -> u32 {
+        self.recording.sample_rate()
+    }
+
+    fn mic_position(&self) -> usize {
+        self.counter.get()
+    }
+
+    fn play_tutor(&self, clip: AudioClip) {
+        self.tutor.enqueue(clip);
+    }
+
+    fn tutor_playing(&self) -> bool {
+        self.tutor.is_playing()
+    }
+
+    fn play_learner(&self, clip: AudioClip) {
+        self.learner.enqueue(clip);
+    }
+
+    fn finish(self: Box<Self>) -> Vec<f32> {
+        // Stopping drops the tap, which ends the collector.
+        let _ = self.recording.stop();
+        self.collector.join().unwrap_or_default()
+    }
+}
+
+/// Ten replies of the length the tutor gives (prompt v1: 1–3 sentences,
+/// ending with a question), starting with the English voice sample.
+pub const TUTOR_REPLIES: &[&str] = &[
+    crate::tutor::language::ENGLISH.voice_sample,
+    "That sounds like a lovely weekend. Did you go anywhere special with your family?",
+    "Oh, I love cooking too! What's the dish you make most often at home?",
+    "Learning to drive can be stressful at first. How long have you been practicing?",
+    "A trip to Portugal sounds amazing. Which city are you most excited to visit?",
+    "Good point, working from home has its pros and cons. What do you miss about the office?",
+    "Wow, ten kilometers is a long run! How do you stay motivated when the weather is bad?",
+    "I see, so your sister is moving to Canada next month. How do you feel about that?",
+    "That's a great book choice. What did you think of the ending?",
+    "Interesting! If you could change one thing about your job, what would it be?",
+];
+
+/// Replies the stand-in learner talks over.
+pub const TALK_OVER_REPLIES: &[&str] = &[
+    "Morning routines are really personal. Some people love to run before breakfast, others need two coffees first. What does your morning usually look like?",
+    "Music can change a whole day. I find that slow songs help me focus when I'm reading or writing. What kind of music do you listen to when you work?",
+    "Cities change so quickly these days. New buildings go up every year and old shops disappear. Has your neighborhood changed a lot since you moved there?",
+];
+
+/// What the stand-in learner says over the tutor.
+pub const LEARNER_LINE: &str = "Wait, sorry, can I ask you something?";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A take at 16 kHz with replies as `(start, end)` sample pairs.
+    fn take(replies: &[(usize, usize)], learner: Vec<usize>) -> Take {
+        Take {
+            rate: WHISPER_SAMPLE_RATE,
+            replies: replies.iter().map(|&(start, end)| start..end).collect(),
+            learner,
+            ..Take::default()
+        }
+    }
+
+    /// Sample index of frame `f` (16 kHz, 512-sample frames).
+    fn at(f: usize) -> usize {
+        f * FRAME_SAMPLES
+    }
+
+    #[test]
+    fn echo_over_the_threshold_counts_as_false_barge_ins() {
+        let cfg = VadSettings::default(); // 0.85 for 400 ms over the tutor
+        let mut probs = vec![0.1; 200];
+        // Reply 1 (frames 0..50): a 20-frame (640 ms) burst at 0.95.
+        probs[10..30].fill(0.95);
+        // Reply 2 (frames 100..150): echo that never reaches the threshold.
+        probs[100..150].fill(0.8);
+        let r = report(
+            &probs,
+            &take(&[(0, at(50)), (at(100), at(150))], vec![]),
+            &cfg,
+        );
+        assert_eq!(r.quiet_replies, 2);
+        assert_eq!(r.false_starts, 1);
+        assert_eq!(r.longest_run_ms, 20 * FRAME_MS);
+        assert!((r.peak - 0.95).abs() < 1e-6);
+        assert!(r.talk_over_ms.is_empty());
+    }
+
+    #[test]
+    fn the_echo_tail_after_a_reply_is_scored_too() {
+        let mut probs = vec![0.1; 100];
+        // The reply ends at frame 40; its echo lasts 14 frames past that.
+        probs[40..54].fill(0.95);
+        let r = report(
+            &probs,
+            &take(&[(0, at(40))], vec![]),
+            &VadSettings::default(),
+        );
+        assert_eq!(r.false_starts, 1, "inside ECHO_TAIL");
+    }
+
+    #[test]
+    fn talk_over_latency_runs_from_the_learner_onset() {
+        let cfg = VadSettings::default();
+        let mut probs = vec![0.1; 100];
+        // The learner starts at frame 20; Silero is sure from frame 22.
+        probs[22..60].fill(0.97);
+        let r = report(&probs, &take(&[(0, at(80))], vec![at(20)]), &cfg);
+        assert_eq!(r.quiet_replies, 0);
+        assert_eq!(r.false_starts, 0);
+        // 13 frames of 32 ms reach 400 ms; detected at the end of frame 34.
+        assert_eq!(r.talk_over_ms, vec![Some((34 + 1 - 20) * FRAME_MS)]);
+
+        let silent = vec![0.1; 100];
+        let r = report(&silent, &take(&[(0, at(80))], vec![at(20)]), &cfg);
+        assert_eq!(r.talk_over_ms, vec![None]);
+    }
+
+    #[test]
+    fn a_short_take_does_not_panic() {
+        let r = report(
+            &[0.9; 3],
+            &take(&[(0, at(50))], vec![]),
+            &VadSettings::default(),
+        );
+        assert_eq!(r.quiet_replies, 1);
+    }
+
+    /// Default Silero path: the app's own download (override with SILERO_VAD).
+    fn silero_path() -> std::path::PathBuf {
+        std::env::var_os("SILERO_VAD")
+            .map(Into::into)
+            .unwrap_or_else(|| {
+                let home = std::env::var_os("HOME").expect("HOME");
+                std::path::Path::new(&home)
+                    .join("Library/Application Support/dev.yappa.app/models/vad/silero_vad.onnx")
+            })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn say(voice: &str, text: &str) -> AudioClip {
+        crate::tts::system::synthesize_blocking(voice, 1.0, text).expect("say")
+    }
+
+    /// The tutor's replies (10 quiet, 3 talked over) and the learner's line.
+    #[cfg(target_os = "macos")]
+    fn clips() -> (Vec<AudioClip>, Vec<AudioClip>, AudioClip) {
+        let tutor = std::env::var("YAPPA_ECHO_VOICE").unwrap_or_else(|_| "Samantha".into());
+        let learner = std::env::var("YAPPA_ECHO_LEARNER").unwrap_or_else(|_| "Daniel".into());
+        (
+            TUTOR_REPLIES.iter().map(|t| say(&tutor, t)).collect(),
+            TALK_OVER_REPLIES.iter().map(|t| say(&tutor, t)).collect(),
+            say(&learner, LEARNER_LINE),
+        )
+    }
+
+    /// Plays 13 tutor replies (~90 s) on the default output while recording
+    /// the default mic, then prints what the barge-in rule would do. Run it
+    /// on the MacBook's speakers at normal volume, in a quiet room:
+    /// `cargo test live_echo -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_echo() {
+        use crate::vad::silero::SileroVad;
+        let cfg = VadSettings::default();
+        println!(
+            "output: built-in speakers = {}, barge-in rule {:.2} for {} ms",
+            crate::audio::devices::output_is_built_in_speakers(),
+            cfg.barge_in_threshold,
+            cfg.barge_in_ms
+        );
+        let (quiet, talk_over, learner) = clips();
+        let rig = Box::new(RawRig::start().expect("open the mic"));
+        let take = record(rig, &quiet, &talk_over, &learner).unwrap();
+        let mut vad = SileroVad::load(&silero_path()).expect("Silero model");
+        let probs = probabilities(&mut vad, &take.mic, take.rate).unwrap();
+        println!("raw mic: {}", report(&probs, &take, &cfg));
+    }
+}

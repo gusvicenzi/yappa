@@ -202,7 +202,7 @@ impl Drop for TempFile {
 }
 
 /// Run `say` into a temp WAV and read it back (blocking).
-fn synthesize_blocking(voice: &str, speed: f32, text: &str) -> AppResult<AudioClip> {
+pub(crate) fn synthesize_blocking(voice: &str, speed: f32, text: &str) -> AppResult<AudioClip> {
     let tmp =
         TempFile(std::env::temp_dir().join(format!("yappa-tts-{}.wav", uuid::Uuid::now_v7())));
     let out = Command::new(SAY)
