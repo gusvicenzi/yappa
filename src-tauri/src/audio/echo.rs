@@ -214,33 +214,48 @@ impl Counter {
     }
 }
 
+use crate::audio::capture::{self, Recording};
+use crate::audio::playback::Playback;
+
+/// Collects a recording's tapped mic audio on a thread, counting samples
+/// as they arrive. The thread ends when the recording stops.
+fn collect(
+    chunks: std::sync::mpsc::Receiver<Vec<f32>>,
+) -> (Counter, std::thread::JoinHandle<Vec<f32>>) {
+    let counter = Counter::default();
+    let c2 = counter.clone();
+    let collector = std::thread::spawn(move || {
+        let mut mic = Vec::new();
+        for chunk in chunks {
+            c2.add(chunk.len());
+            mic.extend(chunk);
+        }
+        mic
+    });
+    (counter, collector)
+}
+
+fn quiet_playback() -> Playback {
+    Playback::new(Arc::new(|_| {}))
+}
+
 /// Today's path: rodio plays, cpal records, nothing cancels the echo.
 pub struct RawRig {
-    tutor: crate::audio::playback::Playback,
-    learner: crate::audio::playback::Playback,
-    recording: crate::audio::capture::Recording,
+    tutor: Playback,
+    learner: Playback,
+    recording: Recording,
     collector: std::thread::JoinHandle<Vec<f32>>,
     counter: Counter,
 }
 
 impl RawRig {
     pub fn start() -> AppResult<Self> {
-        use crate::audio::{capture, playback::Playback};
         let (tap, chunks) = std::sync::mpsc::channel::<Vec<f32>>();
         let recording = capture::start(None, Box::new(|_| {}), Some(tap), None)?;
-        let counter = Counter::default();
-        let c2 = counter.clone();
-        let collector = std::thread::spawn(move || {
-            let mut mic = Vec::new();
-            for chunk in chunks {
-                c2.add(chunk.len());
-                mic.extend(chunk);
-            }
-            mic
-        });
+        let (counter, collector) = collect(chunks);
         Ok(Self {
-            tutor: Playback::new(Arc::new(|_| {})),
-            learner: Playback::new(Arc::new(|_| {})),
+            tutor: quiet_playback(),
+            learner: quiet_playback(),
             recording,
             collector,
             counter,
@@ -276,41 +291,43 @@ impl Rig for RawRig {
     }
 }
 
-/// The echo-cancelled path: mic and speaker through macOS Voice Processing
-/// I/O.
-/// The stand-in learner plays through rodio, as other audio the canceller
-/// doesn't know about (and may duck).
-#[cfg(target_os = "macos")]
+/// The echo-cancelled path the app uses (M7.3): the tutor's `Playback`
+/// switched to the voice processing unit's output, and a recording
+/// attached to its mic. The stand-in learner plays through rodio, as other
+/// audio (which macOS cancels too; see `live_echo`).
 pub struct VoiceIoRig {
-    io: crate::audio::voice_io::VoiceIo,
-    mic: Arc<std::sync::Mutex<Vec<f32>>>,
+    tutor: Playback,
+    learner: Playback,
+    recording: Recording,
+    collector: std::thread::JoinHandle<Vec<f32>>,
     counter: Counter,
-    learner: crate::audio::playback::Playback,
+    /// Last, so it's dropped after the playback and recording using it.
+    io: crate::audio::voice_io::VoiceIo,
 }
 
-#[cfg(target_os = "macos")]
 impl VoiceIoRig {
     pub fn start() -> AppResult<Self> {
-        let mic = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let counter = Counter::default();
-        let (m, c) = (mic.clone(), counter.clone());
-        let io = crate::audio::voice_io::VoiceIo::start(Box::new(move |samples| {
-            m.lock().unwrap().extend_from_slice(samples);
-            c.add(samples.len());
-        }))?;
+        use crate::audio::voice_io::{RATE, VoiceIo};
+        let io = VoiceIo::start()?;
+        let tutor = quiet_playback();
+        tutor.set_output(Some(io.output()));
+        let (tap, chunks) = std::sync::mpsc::channel::<Vec<f32>>();
+        let recording = capture::start_on(io.mic(), RATE, Box::new(|_| {}), Some(tap), None)?;
+        let (counter, collector) = collect(chunks);
         Ok(Self {
-            io,
-            mic,
+            tutor,
+            learner: quiet_playback(),
+            recording,
+            collector,
             counter,
-            learner: crate::audio::playback::Playback::new(Arc::new(|_| {})),
+            io,
         })
     }
 }
 
-#[cfg(target_os = "macos")]
 impl Rig for VoiceIoRig {
     fn rate(&self) -> u32 {
-        crate::audio::voice_io::RATE
+        self.recording.sample_rate()
     }
 
     fn mic_position(&self) -> usize {
@@ -318,12 +335,11 @@ impl Rig for VoiceIoRig {
     }
 
     fn play_tutor(&self, clip: AudioClip) {
-        let samples = resample_mono(&clip.samples, clip.sample_rate, self.rate()).unwrap();
-        self.io.play(&samples);
+        self.tutor.enqueue(clip);
     }
 
     fn tutor_playing(&self) -> bool {
-        self.io.queued() > 0
+        self.tutor.is_playing()
     }
 
     fn play_learner(&self, clip: AudioClip) {
@@ -331,8 +347,16 @@ impl Rig for VoiceIoRig {
     }
 
     fn finish(self: Box<Self>) -> Vec<f32> {
-        drop(self.io);
-        std::mem::take(&mut *self.mic.lock().unwrap())
+        let Self {
+            recording,
+            collector,
+            io,
+            ..
+        } = *self;
+        let _ = recording.stop();
+        let mic = collector.join().unwrap_or_default();
+        drop(io);
+        mic
     }
 }
 

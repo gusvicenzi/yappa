@@ -44,9 +44,63 @@ impl Captured {
 
 /// A recording in progress. Call `stop()` to end it and get the audio.
 pub struct Recording {
-    stop_tx: mpsc::Sender<()>,
-    thread: JoinHandle<AppResult<Captured>>,
+    source: Source,
     sample_rate: u32,
+}
+
+/// Where a recording's audio comes from.
+enum Source {
+    /// Its own cpal input stream, on its own thread.
+    Stream {
+        stop_tx: mpsc::Sender<()>,
+        thread: JoinHandle<AppResult<Captured>>,
+    },
+    /// A mic someone else runs (the echo-cancelling unit, M7), feeding our
+    /// sink through a `SinkSlot` until the recording ends.
+    #[allow(dead_code)] // M7.4 wires the echo-cancelled path into hands-free
+    Attached(Attached),
+}
+
+/// A shared mic's hook: whoever runs the mic pushes each block into the
+/// sink in the slot, if there is one. `start_on` fills it and `stop` (or
+/// dropping the recording) empties it.
+///
+/// Rust note: `Arc<Mutex<Option<…>>>` is a shared, lockable "maybe a
+/// value" box, like a mutable `let current: Sink | null` that both the
+/// audio thread and the command can reach safely.
+pub type SinkSlot = Arc<Mutex<Option<Sink>>>;
+
+/// Push mic audio (mono f32) into the slot's sink, if a recording is on.
+pub fn feed(slot: &SinkSlot, samples: &[f32]) {
+    if let Some(sink) = slot.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        sink.push(samples);
+    }
+}
+
+/// An attached recording; dropping it detaches the sink.
+struct Attached {
+    slot: SinkSlot,
+    buffer: Arc<Mutex<Vec<f32>>>,
+}
+
+impl Attached {
+    /// Take our sink out of the slot (and only ours: a newer recording may
+    /// own it by now). Dropping the sink closes the VAD tap.
+    fn detach(&self) {
+        let mut slot = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+        if slot
+            .as_ref()
+            .is_some_and(|sink| Arc::ptr_eq(&sink.buffer, &self.buffer))
+        {
+            *slot = None;
+        }
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        self.detach();
+    }
 }
 
 /// Callback for the input level (RMS, 0.0..=1.0), called ~20x per second
@@ -78,6 +132,31 @@ pub fn start(
         max_recording: MAX_RECORDING,
     };
     spawn(options, "yappa-mic")
+}
+
+/// Record from a mic someone else runs (`SinkSlot`), at its `sample_rate`
+/// (mono). Fails if another recording is already attached.
+#[allow(dead_code)] // M7.4 wires the echo-cancelled path into hands-free
+pub fn start_on(
+    slot: &SinkSlot,
+    sample_rate: u32,
+    on_level: LevelCallback,
+    tap: Option<Tap>,
+    gate: Option<Gate>,
+) -> AppResult<Recording> {
+    let mut current = slot.lock().unwrap_or_else(|p| p.into_inner());
+    if current.is_some() {
+        return Err(audio_err("the microphone is already recording"));
+    }
+    let (sink, buffer) = Sink::new(sample_rate, 1, MAX_RECORDING, on_level, tap, gate);
+    *current = Some(sink);
+    Ok(Recording {
+        source: Source::Attached(Attached {
+            slot: slot.clone(),
+            buffer,
+        }),
+        sample_rate,
+    })
 }
 
 /// Keeps a Bluetooth mic open while hands-free mode is on. Drop it to
@@ -141,8 +220,7 @@ fn spawn(options: StreamOptions, thread_name: &str) -> AppResult<Recording> {
 
     match ready_rx.recv() {
         Ok(Ok(sample_rate)) => Ok(Recording {
-            stop_tx,
-            thread,
+            source: Source::Stream { stop_tx, thread },
             sample_rate,
         }),
         Ok(Err(e)) => {
@@ -161,10 +239,23 @@ impl Recording {
 
     /// Stop and return everything captured so far.
     pub fn stop(self) -> AppResult<Captured> {
-        let _ = self.stop_tx.send(());
-        self.thread
-            .join()
-            .map_err(|_| audio_err("the recording thread panicked"))?
+        match self.source {
+            Source::Stream { stop_tx, thread } => {
+                let _ = stop_tx.send(());
+                thread
+                    .join()
+                    .map_err(|_| audio_err("the recording thread panicked"))?
+            }
+            Source::Attached(attached) => {
+                attached.detach();
+                let samples =
+                    std::mem::take(&mut *attached.buffer.lock().unwrap_or_else(|p| p.into_inner()));
+                Ok(Captured {
+                    samples,
+                    sample_rate: self.sample_rate,
+                })
+            }
+        }
     }
 }
 
@@ -197,19 +288,7 @@ fn open_input(options: StreamOptions) -> AppResult<OpenStream> {
         "opening microphone"
     );
 
-    let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
-        sample_rate as usize * max_recording.as_secs().min(10) as usize,
-    )));
-    let sink = Sink {
-        buffer: buffer.clone(),
-        channels,
-        max_samples: sample_rate as usize * max_recording.as_secs() as usize,
-        on_level,
-        last_level: Instant::now(),
-        tap,
-        gate,
-        preroll_samples: (sample_rate as u128 * PREROLL.as_millis() / 1000) as usize,
-    };
+    let (sink, buffer) = Sink::new(sample_rate, channels, max_recording, on_level, tap, gate);
 
     let stream = match config.sample_format() {
         SampleFormat::F32 => build::<f32>(&device, config.into(), sink),
@@ -256,8 +335,10 @@ fn record_thread(
     })
 }
 
-/// State moved into the audio callback.
-struct Sink {
+/// What happens to mic audio: the level meter, the VAD tap, the hands-free
+/// gate and pre-roll, and the recording buffer. Lives in the audio callback
+/// (cpal) or in a `SinkSlot` (a shared mic).
+pub struct Sink {
     buffer: Arc<Mutex<Vec<f32>>>,
     channels: usize,
     max_samples: usize,
@@ -269,6 +350,32 @@ struct Sink {
 }
 
 impl Sink {
+    /// A sink for `channels`-channel audio at `sample_rate`, keeping at most
+    /// `max_recording`. Also returns the buffer it records into.
+    fn new(
+        sample_rate: u32,
+        channels: usize,
+        max_recording: Duration,
+        on_level: LevelCallback,
+        tap: Option<Tap>,
+        gate: Option<Gate>,
+    ) -> (Self, Arc<Mutex<Vec<f32>>>) {
+        let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
+            sample_rate as usize * max_recording.as_secs().min(10) as usize,
+        )));
+        let sink = Self {
+            buffer: buffer.clone(),
+            channels,
+            max_samples: sample_rate as usize * max_recording.as_secs() as usize,
+            on_level,
+            last_level: Instant::now(),
+            tap,
+            gate,
+            preroll_samples: (sample_rate as u128 * PREROLL.as_millis() / 1000) as usize,
+        };
+        (sink, buffer)
+    }
+
     fn push<T: Sample>(&mut self, data: &[T])
     where
         f32: cpal::FromSample<T>,
@@ -416,6 +523,46 @@ mod tests {
             buffer.lock().unwrap().len() >= 100,
             "armed: everything is kept"
         );
+    }
+
+    #[test]
+    fn attached_recordings_use_the_shared_mic_and_detach_on_stop() {
+        let slot: SinkSlot = Arc::default();
+        feed(&slot, &[9.0; 4]); // nobody recording: dropped
+        let (tap, chunks) = mpsc::channel();
+        let rec = start_on(&slot, 48_000, Box::new(|_| {}), Some(tap), None).unwrap();
+        assert!(
+            start_on(&slot, 48_000, Box::new(|_| {}), None, None).is_err(),
+            "one recording at a time"
+        );
+        feed(&slot, &[0.1, 0.2]);
+        feed(&slot, &[0.3]);
+        assert_eq!(rec.sample_rate(), 48_000);
+        let audio = rec.stop().unwrap();
+        assert_eq!(audio.samples, vec![0.1, 0.2, 0.3]);
+        assert!(slot.lock().unwrap().is_none(), "detached");
+        // The tap saw the same audio, then closed with the recording.
+        assert_eq!(
+            chunks.iter().flatten().collect::<Vec<_>>(),
+            vec![0.1, 0.2, 0.3]
+        );
+
+        // Dropping a recording detaches it too, but never a newer one.
+        let old = start_on(&slot, 48_000, Box::new(|_| {}), None, None).unwrap();
+        let old_buffer = match &old.source {
+            Source::Attached(a) => a.buffer.clone(),
+            Source::Stream { .. } => unreachable!(),
+        };
+        drop(old);
+        let newer = start_on(&slot, 48_000, Box::new(|_| {}), None, None).unwrap();
+        Attached {
+            slot: slot.clone(),
+            buffer: old_buffer,
+        }
+        .detach();
+        assert!(slot.lock().unwrap().is_some(), "the newer sink stays");
+        drop(newer);
+        assert!(slot.lock().unwrap().is_none());
     }
 
     /// Records 2 s from the real default mic: `cargo test live_record -- --ignored --nocapture`
