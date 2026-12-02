@@ -4,6 +4,7 @@ import { ChatView } from "./components/ChatView";
 import { CorrectionsPanel } from "./components/CorrectionsPanel";
 import { ProgressPage } from "./components/ProgressPage";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
 import {
   api,
@@ -40,7 +41,6 @@ function App() {
         setSettings(s);
         setProfile(p);
         setSessions(list);
-        if (!s.llm.model) setSettingsOpen(true); // first run: pick a model
       })
       .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
@@ -152,6 +152,11 @@ function App() {
           />
         )}
       </main>
+
+      {/* First run. Installs from before M5.4 already have a model: no wizard. */}
+      {settings && !settings.setup.completed && !settings.llm.model ? (
+        <SetupWizard settings={settings} onDone={setSettings} />
+      ) : null}
 
       {settingsOpen && settings && profile && (
         <SettingsDialog

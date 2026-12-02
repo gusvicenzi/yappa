@@ -11,6 +11,7 @@ use sqlx::SqlitePool;
 use crate::db;
 use crate::engines::EngineIds;
 use crate::error::AppResult;
+use crate::hardware::PresetId;
 use crate::tutor::patterns::PatternRule;
 use crate::vad::VadSettings;
 
@@ -25,6 +26,17 @@ pub struct Settings {
     pub patterns: PatternRule,
     /// Voice activity detection thresholds (M5).
     pub vad: VadSettings,
+    /// First-run wizard (M5.4).
+    pub setup: SetupSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SetupSettings {
+    /// The wizard was finished or skipped; don't show it again.
+    pub completed: bool,
+    /// The hardware preset the learner chose, if any.
+    pub preset: Option<PresetId>,
 }
 
 impl Default for EngineIds {
@@ -108,6 +120,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "tts" => serde_json::from_str(&json).map(|v| s.tts = v),
             "patterns" => serde_json::from_str(&json).map(|v| s.patterns = v),
             "vad" => serde_json::from_str(&json).map(|v| s.vad = v),
+            "setup" => serde_json::from_str(&json).map(|v| s.setup = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -149,6 +162,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("tts", serde_json::to_string(&s.tts)?),
         ("patterns", serde_json::to_string(&s.patterns)?),
         ("vad", serde_json::to_string(&s.vad)?),
+        ("setup", serde_json::to_string(&s.setup)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;
@@ -184,6 +198,8 @@ mod tests {
         let mut s = Settings::default();
         s.llm.model = Some("ornith:9b".into());
         s.tts.auto_speak = false;
+        s.setup.completed = true;
+        s.setup.preset = Some(PresetId::Balanced);
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);

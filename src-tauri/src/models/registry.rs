@@ -123,6 +123,18 @@ pub const CATALOG: &[CatalogEntry] = &[
         license: WHISPER_LICENSE,
     },
     CatalogEntry {
+        id: "whisper-medium.en",
+        kind: ModelKind::Stt,
+        name: "Whisper medium (English)",
+        description: "Most accurate, even with strong accents. Needs a fast computer with plenty of memory.",
+        languages: &["en"],
+        url: whisper_url!("ggml-medium.en.bin"),
+        file_name: "ggml-medium.en.bin",
+        size_bytes: 1_533_774_781,
+        sha256: "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
+        license: WHISPER_LICENSE,
+    },
+    CatalogEntry {
         id: crate::vad::SILERO_MODEL_ID,
         kind: ModelKind::Vad,
         name: "Silero VAD",

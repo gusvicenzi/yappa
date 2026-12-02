@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod engines;
 mod error;
+mod hardware;
 mod llm;
 mod menu;
 mod models;
@@ -131,6 +132,7 @@ pub fn run() {
             commands::models::list_models,
             commands::models::download_model,
             commands::models::delete_model,
+            commands::hardware::run_hardware_check,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

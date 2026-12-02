@@ -54,6 +54,8 @@ export interface Settings {
   patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
   /** Rust `vad::VadSettings` (voice activity detection, M5). */
   vad: VadSettings;
+  /** First-run wizard (M5.4). */
+  setup: { completed: boolean; preset: PresetId | null };
 }
 
 export interface VadSettings {
@@ -79,6 +81,40 @@ export interface VadState {
   speaking: boolean;
   /** The learner started over the tutor, whose voice was stopped. */
   bargeIn: boolean;
+}
+
+/** Rust `hardware::PresetId`. */
+export type PresetId = "light" | "balanced" | "quality";
+
+/** Rust `hardware::HardwareInfo`. */
+export interface HardwareInfo {
+  chip: string;
+  arch: string;
+  totalMemoryBytes: number;
+  physicalCores: number | null;
+  logicalCores: number;
+  /** Whisper can use the GPU (Apple Silicon). */
+  gpuSpeech: boolean;
+}
+
+/** Rust `hardware::PresetOption` (a `Preset` plus the best installed LLM). */
+export interface PresetOption {
+  id: PresetId;
+  name: string;
+  description: string;
+  whisperModel: string;
+  /** Largest tutor model, in billions of parameters. */
+  llmMaxBillions: number;
+  suggestedLlm: string | null;
+}
+
+/** Rust `hardware::HardwareCheck`. */
+export interface HardwareCheck {
+  hardware: HardwareInfo;
+  recommended: PresetId;
+  presets: PresetOption[];
+  /** Set when Ollama couldn't list models. */
+  llmError: string | null;
 }
 
 export interface ModelInfo {
@@ -260,6 +296,7 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
   listLlmModels: () => invoke<ModelInfo[]>("list_llm_models"),
+  runHardwareCheck: () => invoke<HardwareCheck>("run_hardware_check"),
 
   listModels: () => invoke<ModelStatus[]>("list_models"),
   downloadModel: (id: string, acceptLicense: boolean) =>

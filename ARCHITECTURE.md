@@ -37,7 +37,7 @@ src-tauri/
   prompts/tutor_system_v1.md # included at compile time with include_str!
   src/
     main.rs / lib.rs         # builder, plugin setup, command registration
-    state.rs  settings.rs  error.rs
+    state.rs  settings.rs  error.rs  hardware.rs (M5.4 presets)
     commands/  mod.rs chat.rs voice.rs settings.rs models.rs progress.rs
     llm/       mod.rs (trait + types) ollama.rs stub.rs
     stt/       mod.rs whisper.rs stub.rs
@@ -178,6 +178,18 @@ Limits:
 - The mic re-opens once `stop_recording` returns, which is when the reply text is complete. If the first sentence starts playing while the LLM is still streaming, it can't be interrupted. Replies are 1–3 sentences, so this window is short.
 - With speakers, the 1 s pre-roll kept at a barge-in may contain the end of the tutor's sentence.
 
+**Hardware presets and first-run wizard (M5.4, `hardware.rs`).** `sysinfo` (0.40, `system` feature only) reads total RAM, the CPU brand ("Apple M2 Pro"), the architecture and the core count. Memory decides the tier, because the LLM and Whisper both live in RAM (and on Apple Silicon that RAM is also the GPU's):
+
+| Preset | Recommended when | Whisper | Tutor LLM budget |
+|---|---|---|---|
+| Light | < 14 GiB | `whisper-base.en` | ≤ 4.5B parameters |
+| Balanced | 14–30 GiB | `whisper-small.en` | ≤ 9.5B |
+| Quality | ≥ 30 GiB | `whisper-medium.en` (1.5 GB) | ≤ 14.5B |
+
+Without GPU speech (Whisper uses Metal only on Apple Silicon) or with fewer than 6 cores, the recommendation steps down one tier. The budget caps even Quality at a mid-sized model, because a conversation needs quick replies. Presets don't name Ollama tags, which change too often. Instead, `pick_llm` suggests the largest *installed* chat model (by Ollama's `parameter_size`) that fits the budget and is at least 1B. `run_hardware_check` returns the hardware, the recommendation, every preset with its suggestion, and `llmError` when Ollama can't be reached, so the wizard still works without Ollama.
+
+The wizard (`SetupWizard.tsx`) shows when `setup.completed` is false and no tutor model is set. Installs from before M5.4 already have a model, so they skip it. Step 1 shows the hardware and the three presets, with the recommended one selected. Step 2 offers the tutor model (suggestion preselected, or how to install one with a Retry) and the Whisper picker with the preset's model highlighted (license, then download). Finishing or skipping sets `setup.completed`; finishing also saves `llm.model`, `stt.whisperModel` and `setup.preset`.
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.
@@ -199,7 +211,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `stop_playback` | interrupt TTS | – |
 | `list_models` / `download_model(id)` / `delete_model(id)` | model manager | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary` | M4 | – |
-| `run_hardware_check` | M5 presets | – |
+| `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |
 
 `TurnEvent` is a tagged enum: `Transcript{…}`, `TutorDelta{text}`, `TutorSentence{idx,text}`, `PlaybackStarted`, `PlaybackEnded`, `TurnDone{message_ids, latency_ms}`, `Error{…}`. It is serialized with `#[serde(tag = "type")]`, so on the TS side it is a discriminated union. TS types are hand-written in `src/lib/ipc.ts` for now (we could move to `specta` later).
 
@@ -256,7 +268,7 @@ Refinement rationale:
 - The UNIQUE keys make "upsert pattern / vocab" a single `INSERT … ON CONFLICT DO UPDATE`.
 - `installed_models` backs the download manager and records when the user accepted a license.
 
-**Settings storage.** The `Settings` struct is grouped into sections: `engines`, `llm`, `stt`, `tts`, `patterns`, `vad`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
+**Settings storage.** The `Settings` struct is grouped into sections: `engines`, `llm`, `stt`, `tts`, `patterns`, `vad`, `setup`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
 
 ## Models on disk
 
@@ -277,6 +289,7 @@ Refinement rationale:
 | whisper.cpp / whisper-rs | MIT / Unlicense | OK |
 | Whisper ggml models | MIT | OK |
 | Silero VAD model | MIT | OK |
+| `sysinfo` | MIT | OK |
 | ONNX Runtime (via `ort` 2.0.0-rc.15) | MIT | OK. `ort` downloads prebuilt binaries at build time and links them statically on macOS, so there is no dylib to bundle. |
 | Phonon `phonon` tag (31M English, via Ollama) | Apache-2.0 | Verified via `/api/show`. Not bundled. ⚠️ The `phonon:40m-*` tags are CC BY-NC 4.0 (non-commercial): don't default to them. |
 | Piper / Kokoro via sherpa-onnx | Apache/MIT models, **but phonemization uses espeak-ng (GPL-3)** | ⚠️ **Must be resolved before the Windows TTS milestone.** Options: a non-GPL G2P, a separate GPL process, or a dynamic-link analysis. |
