@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Sample, SampleFormat, SizedSample};
 
+use super::devices;
 use crate::error::{AppError, AppResult};
 
 /// Hard cap on one push-to-talk recording. Longer audio is dropped (and
@@ -60,19 +61,83 @@ pub type Tap = mpsc::Sender<Vec<f32>>;
 /// kept (the learner hasn't started talking yet). Voice detection sets it.
 pub type Gate = Arc<AtomicBool>;
 
-/// Start recording from the default input device. Returns once the stream
-/// is running, or with an error (no mic, permission denied, ...).
+/// Start recording from `device` (a `devices::InputDevice::id`, or `None`
+/// for the system default). Returns once the stream is running, or with an
+/// error (no mic, permission denied, ...).
 pub fn start(
+    device: Option<String>,
     on_level: LevelCallback,
     tap: Option<Tap>,
     gate: Option<Gate>,
 ) -> AppResult<Recording> {
+    let options = StreamOptions {
+        device,
+        on_level,
+        tap,
+        gate,
+        max_recording: MAX_RECORDING,
+    };
+    spawn(options, "yappa-mic")
+}
+
+/// Keeps a Bluetooth mic open while hands-free mode is on. Drop it to
+/// release the mic.
+///
+/// Opening a Bluetooth headset's mic (e.g. AirPods) switches it to the
+/// headset profile, and closing it switches back to high-quality playback.
+/// Each switch is an audible glitch, and per-turn recordings would cause two
+/// per turn (one while the tutor is already talking). While this stream is
+/// open, the headset stays in one profile and recordings come and go freely.
+pub struct MicHold {
+    /// Never read: it exists to keep the stream open until dropped.
+    _stream: Recording,
+    /// The held device's id (resolved, never "default").
+    pub device_id: String,
+}
+
+/// Hold the mic `device` resolves to (`None` = system default) open if it's
+/// a Bluetooth mic. `None` if it isn't: wired and built-in mics don't switch
+/// profiles, so there's nothing to fix.
+pub fn hold_if_bluetooth(device: Option<&str>) -> AppResult<Option<MicHold>> {
+    let resolved = devices::resolve_input(device)?;
+    if !devices::is_bluetooth(&resolved) {
+        return Ok(None);
+    }
+    let device_id = resolved
+        .id()
+        .map_err(|e| audio_err(format!("could not identify the microphone: {e}")))?
+        .to_string();
+    let options = StreamOptions {
+        device: Some(device_id.clone()),
+        on_level: Box::new(|_| {}),
+        tap: None,
+        gate: None,
+        max_recording: Duration::ZERO, // keep nothing
+    };
+    let stream = spawn(options, "yappa-mic-hold")?;
+    tracing::debug!(%device_id, "holding the Bluetooth mic open");
+    Ok(Some(MicHold {
+        _stream: stream,
+        device_id,
+    }))
+}
+
+/// What to open and how to handle its audio.
+struct StreamOptions {
+    device: Option<String>,
+    on_level: LevelCallback,
+    tap: Option<Tap>,
+    gate: Option<Gate>,
+    max_recording: Duration,
+}
+
+fn spawn(options: StreamOptions, thread_name: &str) -> AppResult<Recording> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<AppResult<u32>>();
 
     let thread = std::thread::Builder::new()
-        .name("yappa-mic".into())
-        .spawn(move || record_thread(stop_rx, ready_tx, on_level, tap, gate))?;
+        .name(thread_name.into())
+        .spawn(move || record_thread(stop_rx, ready_tx, options))?;
 
     match ready_rx.recv() {
         Ok(Ok(sample_rate)) => Ok(Recording {
@@ -110,15 +175,15 @@ struct OpenStream {
     buffer: Arc<Mutex<Vec<f32>>>,
 }
 
-fn open_default_input(
-    on_level: LevelCallback,
-    tap: Option<Tap>,
-    gate: Option<Gate>,
-) -> AppResult<OpenStream> {
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| audio_err("no microphone found"))?;
+fn open_input(options: StreamOptions) -> AppResult<OpenStream> {
+    let StreamOptions {
+        device,
+        on_level,
+        tap,
+        gate,
+        max_recording,
+    } = options;
+    let device = devices::resolve_input(device.as_deref())?;
     let config = device
         .default_input_config()
         .map_err(|e| audio_err(format!("could not read the microphone config: {e}")))?;
@@ -133,12 +198,12 @@ fn open_default_input(
     );
 
     let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
-        sample_rate as usize * 10,
+        sample_rate as usize * max_recording.as_secs().min(10) as usize,
     )));
     let sink = Sink {
         buffer: buffer.clone(),
         channels,
-        max_samples: sample_rate as usize * MAX_RECORDING.as_secs() as usize,
+        max_samples: sample_rate as usize * max_recording.as_secs() as usize,
         on_level,
         last_level: Instant::now(),
         tap,
@@ -166,11 +231,9 @@ fn open_default_input(
 fn record_thread(
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<AppResult<u32>>,
-    on_level: LevelCallback,
-    tap: Option<Tap>,
-    gate: Option<Gate>,
+    options: StreamOptions,
 ) -> AppResult<Captured> {
-    let open = match open_default_input(on_level, tap, gate) {
+    let open = match open_input(options) {
         Ok(open) => {
             let _ = ready_tx.send(Ok(open.sample_rate));
             open
@@ -359,7 +422,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_record() {
-        let rec = start(Box::new(|_| {}), None, None).unwrap();
+        let rec = start(None, Box::new(|_| {}), None, None).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         let c = rec.stop().unwrap();
         println!(
@@ -369,5 +432,40 @@ mod tests {
             rms(&c.samples)
         );
         assert!(c.duration_ms() > 1500);
+    }
+
+    /// With Bluetooth headphones as the default mic + output, shows the
+    /// output rate (48 kHz = high-quality profile, lower = headset profile)
+    /// staying put across recordings while the mic is held:
+    /// `cargo test live_hold -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_hold() {
+        use cpal::traits::HostTrait;
+        let out_rate = || {
+            std::thread::sleep(Duration::from_millis(1500)); // let the route settle
+            cpal::default_host()
+                .default_output_device()
+                .and_then(|d| d.default_output_config().ok())
+                .map(|c| c.sample_rate())
+        };
+        println!("before: {:?}", out_rate());
+        let hold = hold_if_bluetooth(None).unwrap();
+        println!("held: {} -> {:?}", hold.is_some(), out_rate());
+        for turn in 0..2 {
+            let rec = start(None, Box::new(|_| {}), None, None).unwrap();
+            println!("turn {turn} recording: {:?}", out_rate());
+            rec.stop().unwrap();
+            println!("turn {turn} stopped: {:?}", out_rate());
+        }
+        drop(hold);
+        println!("released: {:?}", out_rate());
+        println!("released, later: {:?}", out_rate());
+
+        // Without the hold, each recording flips the profile both ways.
+        let rec = start(None, Box::new(|_| {}), None, None).unwrap();
+        println!("no hold, recording: {:?}", out_rate());
+        rec.stop().unwrap();
+        println!("no hold, stopped: {:?}", out_rate());
     }
 }

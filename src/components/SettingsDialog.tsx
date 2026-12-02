@@ -10,6 +10,7 @@ import {
   type Settings,
 } from "../lib/ipc";
 import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
+import { MicrophoneSettings } from "./MicrophoneSettings";
 import { SpeechModelPicker } from "./SpeechModelPicker";
 import { VoiceSettings } from "./VoiceSettings";
 
@@ -90,6 +91,15 @@ export function SettingsDialog({
     setSaveError(null);
     try {
       onSettingsChange(await api.updateSettings({ ...settings, vad }));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
+  async function saveAudio(audio: Settings["audio"]) {
+    setSaveError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, audio }));
     } catch (e) {
       setSaveError(errorMessage(e));
     }
@@ -186,6 +196,10 @@ export function SettingsDialog({
           <p className="text-xs text-slate-500">
             Smaller models reply faster. New conversations use the selected model.
           </p>
+        </section>
+
+        <section>
+          <MicrophoneSettings settings={settings} onSave={saveAudio} />
         </section>
 
         <section className="space-y-2">

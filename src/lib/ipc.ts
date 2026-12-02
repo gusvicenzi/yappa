@@ -65,6 +65,17 @@ export interface Settings {
   vad: VadSettings;
   /** First-run wizard (M5.4). */
   setup: { completed: boolean; preset: PresetId | null };
+  /** Microphone (`InputDevice.id`); null = system default. */
+  audio: { inputDevice: string | null };
+}
+
+/** Rust `audio::devices::InputDevice`. */
+export interface InputDevice {
+  id: string;
+  name: string;
+  /** Known on macOS only. Hands-free keeps a Bluetooth mic open. */
+  bluetooth: boolean;
+  isDefault: boolean;
 }
 
 export interface VadSettings {
@@ -372,6 +383,9 @@ export const api = {
   startRecording: (sessionId: string, handsFree = false) =>
     invoke<void>("start_recording", { sessionId, handsFree }),
   cancelRecording: () => invoke<void>("cancel_recording"),
+  /** Hands-free off: let a Bluetooth mic held open between turns go. */
+  releaseMic: () => invoke<void>("release_mic"),
+  listInputDevices: () => invoke<InputDevice[]>("list_input_devices"),
   /** Resolves with the tutor reply, or null if no speech was recognized. */
   stopRecording: (sessionId: string, onEvent: (e: TurnEvent) => void) => {
     const channel = new Channel<TurnEvent>();

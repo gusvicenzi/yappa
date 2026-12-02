@@ -28,6 +28,14 @@ pub struct Settings {
     pub vad: VadSettings,
     /// First-run wizard (M5.4).
     pub setup: SetupSettings,
+    pub audio: AudioSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AudioSettings {
+    /// Microphone (`audio::devices::InputDevice::id`). `None` = system default.
+    pub input_device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -121,6 +129,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "patterns" => serde_json::from_str(&json).map(|v| s.patterns = v),
             "vad" => serde_json::from_str(&json).map(|v| s.vad = v),
             "setup" => serde_json::from_str(&json).map(|v| s.setup = v),
+            "audio" => serde_json::from_str(&json).map(|v| s.audio = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -163,6 +172,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("patterns", serde_json::to_string(&s.patterns)?),
         ("vad", serde_json::to_string(&s.vad)?),
         ("setup", serde_json::to_string(&s.setup)?),
+        ("audio", serde_json::to_string(&s.audio)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;
@@ -200,6 +210,7 @@ mod tests {
         s.tts.auto_speak = false;
         s.setup.completed = true;
         s.setup.preset = Some(PresetId::Balanced);
+        s.audio.input_device = Some("coreaudio:BuiltInMicrophoneDevice".into());
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);

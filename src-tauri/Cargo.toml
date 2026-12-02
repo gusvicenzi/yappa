@@ -44,6 +44,12 @@ rodio = { version = "0.23.0", default-features = false, features = ["playback"] 
 ort = "=2.0.0-rc.15"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
+# macOS: read a mic's transport type (Bluetooth?), which cpal doesn't expose.
+# Already in the tree via cpal.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

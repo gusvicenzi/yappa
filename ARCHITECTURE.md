@@ -42,7 +42,7 @@ src-tauri/
     llm/       mod.rs (trait + types) ollama.rs stub.rs
     stt/       mod.rs whisper.rs stub.rs
     tts/       mod.rs ollama.rs stub.rs
-    audio/     mod.rs capture.rs playback.rs resample.rs stretch.rs
+    audio/     mod.rs capture.rs devices.rs playback.rs resample.rs stretch.rs
     tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs replay.rs
     vad/       mod.rs (SpeechModel trait, VadMachine, Detector) silero.rs stub.rs
     models/    mod.rs registry.rs download.rs
@@ -236,6 +236,8 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 
 When `SpeechStart` fires while the tutor is speaking, the VAD thread calls `speaker.stop()` (TTS cancelled, queue cleared), arms the gate and emits `vad://state { speaking: true, bargeIn: true }`. The turn then continues like any hands-free turn. Echo is the main risk, so the UI recommends headphones, and Settings explains the barge-in option and when to turn it off.
 
+**Microphone choice and Bluetooth mics.** Settings → Microphone stores `audio.inputDevice` (a cpal `DeviceId` string such as `coreaudio:<uid>`). `null` means the system default, and a chosen mic that isn't connected falls back to the default (`audio/devices.rs`). Opening a Bluetooth headset's mic (e.g. AirPods) switches it from the high-quality playback profile (A2DP) to the headset profile, and closing it switches back a few seconds later. Each switch is an audible dropout. With per-turn recordings that meant two switches per turn, and the switch back landed while the tutor was talking. So in hands-free mode, `start_recording` first opens a `capture::MicHold`: a second, sample-discarding input stream on the same mic, opened only when the mic is Bluetooth. It stays open until the UI calls `release_mic`, which happens when hands-free is switched off or the chat closes. Per-turn recordings then open and close without moving the headset's profile, and the tutor plays at headset quality for the whole conversation. To get full-quality tutor audio, the learner picks the built-in mic and keeps the headphones for output. cpal doesn't report the transport type on macOS, so `devices.rs` asks CoreAudio directly (`kAudioDevicePropertyTransportType`). On other platforms a mic is never treated as Bluetooth for now.
+
 Limits:
 - The mic re-opens once `stop_recording` returns, which is when the reply text is complete. If the first sentence starts playing while the LLM is still streaming, it can't be interrupted. Replies are 1–3 sentences, so this window is short.
 - With speakers, the 1 s pre-roll kept at a barge-in may contain the end of the tutor's sentence.
@@ -274,6 +276,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
 | `start_recording(session_id, hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
 | `stop_playback` | interrupt TTS | – |
+| `list_input_devices` / `release_mic` | Settings mic picker (`InputDevice`, with `bluetooth`); release the hands-free Bluetooth mic hold | – |
 | `replay_message(message_id, slow)` | re-speak a tutor message (stops anything playing). Tutor audio isn't stored, so it is re-synthesized. `slow` = 0.75×: the engine's own speed when `capabilities().speed`, otherwise a pitch-preserving WSOLA time-stretch of each clip (`audio/stretch.rs`, hand-written, no GPL). Logic in `tutor/replay.rs` | event `tts://state` |
 | `list_models` / `get_models_overview` / `download_model(id)` / `delete_model(id)` | model manager (overview: install dates + disk usage, M5.5) | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary(target_lang)` | M4 | – |

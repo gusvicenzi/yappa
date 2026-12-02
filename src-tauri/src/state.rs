@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use sqlx::SqlitePool;
 
-use crate::audio::capture::Recording;
+use crate::audio::capture::{MicHold, Recording};
 use crate::engines::Engines;
 use crate::tutor::analysis_worker::AnalysisWorker;
 use crate::tutor::speech::Speaker;
@@ -28,6 +28,8 @@ pub struct AppState {
     pub downloads: ActiveDownloads,
     /// The push-to-talk recording in progress, if any.
     pub recording: Mutex<Option<Recording>>,
+    /// Hands-free with a Bluetooth mic: keeps it open between turns.
+    pub mic_hold: Mutex<Option<MicHold>>,
     /// Speaks tutor replies; owns the speaker output.
     pub speaker: Speaker,
     /// Background correction analysis; nudge it after each turn.
@@ -50,6 +52,7 @@ impl AppState {
             http: reqwest::Client::new(),
             downloads: ActiveDownloads::default(),
             recording: Mutex::new(None),
+            mic_hold: Mutex::new(None),
             speaker,
             analysis: AnalysisWorker::default(),
             engines: RwLock::new(engines),

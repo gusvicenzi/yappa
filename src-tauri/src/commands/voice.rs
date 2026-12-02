@@ -5,7 +5,10 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use cpal::traits::DeviceTrait;
+
 use crate::audio::capture;
+use crate::audio::devices::{self, InputDevice};
 use crate::db::messages::Message;
 use crate::db::sessions;
 use crate::error::{AppError, AppResult};
@@ -86,6 +89,13 @@ pub async fn start_recording(
         ));
     }
 
+    let device = settings.audio.input_device.clone();
+    if hands_free {
+        // Before the recording opens, so a Bluetooth mic switches profile
+        // once now instead of twice per turn.
+        hold_mic(&state, device.as_deref());
+    }
+
     let mut slot = state.recording.lock().unwrap_or_else(|p| p.into_inner());
     if slot.is_some() {
         return Err(AppError::Invalid("already recording".into()));
@@ -96,6 +106,7 @@ pub async fn start_recording(
     let gate = hands_free.then(|| Arc::new(AtomicBool::new(false)));
     let level_app = app.clone();
     let recording = capture::start(
+        device,
         Box::new(move |level| {
             let _ = level_app.emit("audio://level", Level { level });
         }),
@@ -199,6 +210,48 @@ pub async fn cancel_recording(state: State<'_, AppState>) -> AppResult<()> {
             .ok();
     }
     Ok(())
+}
+
+/// Hands-free: keep a Bluetooth mic open until `release_mic` (see
+/// `capture::MicHold`). Re-checks the device each time, so a changed mic
+/// setting or system default is picked up on the next turn. A failure only
+/// costs the glitch fix, so it's logged rather than failing the recording.
+fn hold_mic(state: &AppState, device: Option<&str>) {
+    let mut hold = state.mic_hold.lock().unwrap_or_else(|p| p.into_inner());
+    let wanted = devices::resolve_input(device)
+        .ok()
+        .and_then(|d| d.id().ok())
+        .map(|id| id.to_string());
+    if hold.is_some() && hold.as_ref().map(|h| &h.device_id) == wanted.as_ref() {
+        return; // already holding the right mic
+    }
+    *hold = None; // release the old one first
+    match capture::hold_if_bluetooth(device) {
+        Ok(held) => *hold = held,
+        Err(e) => tracing::warn!(error = %e, "could not hold the Bluetooth mic open"),
+    }
+}
+
+/// Hands-free was switched off (or the chat closed): let a held Bluetooth
+/// mic go, so the headset returns to high-quality playback.
+#[tauri::command]
+pub async fn release_mic(state: State<'_, AppState>) -> AppResult<()> {
+    let hold = state
+        .mic_hold
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take();
+    // Dropping it joins nothing: the stream thread sees its channel close.
+    drop(hold);
+    Ok(())
+}
+
+/// Microphones for the Settings picker.
+#[tauri::command]
+pub async fn list_input_devices() -> AppResult<Vec<InputDevice>> {
+    tokio::task::spawn_blocking(devices::list_inputs)
+        .await
+        .map_err(|e| AppError::Invalid(format!("listing microphones failed: {e}")))?
 }
 
 /// Stop the tutor's voice right away (the Stop button).

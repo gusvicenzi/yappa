@@ -129,6 +129,8 @@ pub fn run() {
             commands::voice::stop_recording,
             commands::voice::cancel_recording,
             commands::voice::stop_playback,
+            commands::voice::release_mic,
+            commands::voice::list_input_devices,
             commands::speech::get_tts_info,
             commands::speech::preview_voice,
             commands::speech::replay_message,

@@ -243,6 +243,13 @@ export function ChatView({
     }
   }, [handsFree]);
 
+  // Hands-free may hold a Bluetooth mic open between turns (so AirPods don't
+  // flip audio profiles each turn); let it go when hands-free ends.
+  useEffect(() => {
+    if (!handsFree) return;
+    return () => void api.releaseMic().catch(() => {});
+  }, [handsFree]);
+
   async function stopRecording() {
     setPhase("transcribing");
     try {

@@ -2,6 +2,7 @@
 //! mono) and playback (rodio, M3).
 
 pub mod capture;
+pub mod devices;
 pub mod playback;
 pub mod resample;
 pub mod stretch;
