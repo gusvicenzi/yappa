@@ -209,7 +209,7 @@ function App() {
         busy={busy}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <LlmBanner status={llm.status} checking={llm.checking} onRetry={() => void llm.recheck()} />
         {page === "progress" ? (
           activeLang && (
@@ -360,9 +360,9 @@ function EndedSession({
   }, [sessionId]);
 
   return (
-    <div className="flex h-full">
-      <div className="flex h-full min-w-0 flex-1 flex-col">
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
             {messages?.length === 0 && (
               <p className="py-12 text-center text-slate-500">

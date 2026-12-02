@@ -56,7 +56,7 @@ export function ChatView({
   const [notice, setNotice] = useState<string | null>(null);
   /** The tutor's voice is playing (from the `tts://state` event). */
   const [speaking, setSpeaking] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   /** Latest phase, for event listeners that outlive a render. */
   const phaseRef = useRef<Phase>("idle");
   useEffect(() => {
@@ -85,7 +85,10 @@ export function ChatView({
   }, [sessionId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    // Scroll only this list. `scrollIntoView` would also scroll every ancestor,
+    // the window included, and push the app up out of view.
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [messages, streaming, phase]);
 
   useEffect(() => onBusyChange(phase !== "idle" && phase !== "listening"), [phase, onBusyChange]);
@@ -302,8 +305,8 @@ export function ChatView({
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-1">
-      <section className="flex h-full min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
           <h2 className="text-sm font-medium text-slate-700">Conversation</h2>
           <div className="flex items-center gap-3">
@@ -337,7 +340,7 @@ export function ChatView({
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
             {messages.length === 0 && !busy && (
               <p className="py-12 text-center text-slate-500">
@@ -366,7 +369,6 @@ export function ChatView({
             {streaming !== null && (
               <Bubble role="tutor" text={streaming} pending={streaming.length === 0} />
             )}
-            <div ref={bottomRef} />
           </div>
         </div>
 

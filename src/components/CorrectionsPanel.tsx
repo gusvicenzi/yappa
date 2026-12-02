@@ -24,7 +24,7 @@ export function CorrectionsPanel({ sessionId, messages }: Props) {
   /** Status updates from events, newer than the `messages` prop. */
   const [statuses, setStatuses] = useState<Record<string, AnalysisStatus>>({});
   const [loadError, setLoadError] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +61,10 @@ export function CorrectionsPanel({ sessionId, messages }: Props) {
 
   // Keep the newest feedback in view as it arrives.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    // Scroll only this list. `scrollIntoView` would also scroll every ancestor,
+    // the window included, and push the app up out of view.
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [total, learnerMessages.length]);
 
   return (
@@ -75,7 +78,7 @@ export function CorrectionsPanel({ sessionId, messages }: Props) {
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {learnerMessages.length === 0 ? (
           <p className="pt-8 text-center text-sm text-slate-500">
             Corrections for what you say will show up here.
@@ -95,7 +98,6 @@ export function CorrectionsPanel({ sessionId, messages }: Props) {
         {loadError && (
           <p className="mt-4 text-center text-xs text-red-600">Couldn't load corrections.</p>
         )}
-        <div ref={bottomRef} />
       </div>
     </aside>
   );
