@@ -1,3 +1,5 @@
+import type { SupportedLanguage } from "./ipc";
+
 // Native-language choices. Codes must match `tutor/language.rs::display_name`
 // on the Rust side so the tutor prompt can name the learner's language.
 
@@ -31,3 +33,21 @@ export const CEFR_DESCRIPTIONS: Record<string, string> = {
   C1: "C1 · Advanced",
   C2: "C2 · Proficient",
 };
+
+/** A learner language joined with what the UI shows for it. */
+export interface LanguageView {
+  code: string;
+  name: string;
+  nativeName: string;
+  flag: string;
+}
+
+/**
+ * UI data for a target language code from `list_languages`. A code with no
+ * pack (an old row, a pack removed later) still renders, with its code as
+ * the name and the badge fallback instead of a flag.
+ */
+export function languageView(supported: SupportedLanguage[], code: string): LanguageView {
+  const pack = supported.find((l) => l.code === code);
+  return pack ?? { code, name: code.toUpperCase(), nativeName: code.toUpperCase(), flag: "" };
+}

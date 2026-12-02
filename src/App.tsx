@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AddLanguageDialog } from "./components/AddLanguageDialog";
 import { ChatView } from "./components/ChatView";
 import { CorrectionsPanel } from "./components/CorrectionsPanel";
 import { LlmBanner, useLlmStatus } from "./components/LlmBanner";
@@ -9,21 +10,29 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
 import { Toaster } from "./components/Toaster";
-import type { Page } from "./components/Sidebar";
+import type { Page, SidebarLanguage } from "./components/Sidebar";
 import {
   api,
   errorMessage,
+  type CefrLevel,
+  type LearnerLanguage,
   type Message,
   type Profile,
   type Session,
   type SessionListItem,
   type Settings,
+  type SupportedLanguage,
 } from "./lib/ipc";
+import { languageView } from "./lib/languages";
 import { toast } from "./lib/toast";
 
 function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  /** Packs Yappa supports, and the ones the learner studies (with levels). */
+  const [supported, setSupported] = useState<SupportedLanguage[]>([]);
+  const [learnerLangs, setLearnerLangs] = useState<LearnerLanguage[]>([]);
+  const [addingLanguage, setAddingLanguage] = useState(false);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [active, setActive] = useState<Session | null>(null);
   const [activeModel, setActiveModel] = useState<string>("");
@@ -41,14 +50,57 @@ function App() {
   }, []);
 
   useEffect(() => {
-    Promise.all([api.getSettings(), api.getProfile(), api.listSessions()])
-      .then(([s, p, list]) => {
+    Promise.all([api.getSettings(), api.getProfile(), api.listSessions(), api.listLanguages()])
+      .then(([s, p, list, langs]) => {
         setSettings(s);
         setProfile(p);
         setSessions(list);
+        setSupported(langs);
       })
       .catch((e: unknown) => toast.error(errorMessage(e)));
   }, []);
+
+  // Levels live per language; reload when the active one or its level changes
+  // (Settings edits the active language's level through the profile).
+  const activeLang = profile?.targetLang ?? null;
+  const activeLevel = profile?.cefrLevel ?? null;
+  useEffect(() => {
+    if (!activeLang) return;
+    api
+      .listLearnerLanguages()
+      .then(setLearnerLangs)
+      .catch((e: unknown) => toast.error(errorMessage(e)));
+  }, [activeLang, activeLevel]);
+
+  const languages: SidebarLanguage[] = useMemo(
+    () => learnerLangs.map((l) => ({ ...l, view: languageView(supported, l.targetLang) })),
+    [learnerLangs, supported],
+  );
+  const activeView = activeLang ? languageView(supported, activeLang) : null;
+
+  /** Make `lang` the active language (sidebar section, Progress, Models). */
+  async function activate(lang: string): Promise<Profile | null> {
+    if (!profile) return null;
+    if (profile.targetLang === lang) return profile;
+    const p = await api.setActiveLanguage(lang);
+    setProfile(p);
+    return p;
+  }
+
+  function activateOrToast(lang: string) {
+    activate(lang).catch((e: unknown) => toast.error(errorMessage(e)));
+  }
+
+  async function addLanguage(code: string, level: CefrLevel) {
+    try {
+      await api.addLearnerLanguage(code, level);
+      setLearnerLangs(await api.listLearnerLanguages());
+      await activate(code);
+      setAddingLanguage(false);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }
 
   async function saveHandsFree(handsFree: boolean) {
     if (!settings) return;
@@ -75,14 +127,17 @@ function App() {
     };
   }, []);
 
-  async function newConversation() {
+  /** Start a conversation in `lang` (default: the active language). */
+  async function newConversation(lang = activeLang) {
+    if (!lang) return;
     setPage(null);
     try {
-      // Reuse the current conversation if nothing has been said yet.
+      await activate(lang);
+      // Reuse the current conversation if nothing has been said yet in it.
       const current = sessions.find((s) => s.id === active?.id);
-      if (active && current && current.messageCount === 0) return;
+      if (active && current && current.messageCount === 0 && current.targetLang === lang) return;
       if (active && !active.endedAt) await api.endSession(active.id);
-      const session = await api.startSession(profile?.targetLang ?? "en");
+      const session = await api.startSession(lang);
       setActive(session);
       setActiveModel(session.llmModel);
       refreshSessions();
@@ -97,6 +152,7 @@ function App() {
     const item = sessions.find((s) => s.id === id);
     if (!item) return;
     setPage(null);
+    activateOrToast(item.targetLang);
     setActive({
       id: item.id,
       profileId: profile?.id ?? "",
@@ -114,10 +170,14 @@ function App() {
   return (
     <div className="flex h-full bg-slate-50 text-slate-900">
       <Sidebar
+        languages={languages}
+        activeLang={activeLang}
         sessions={sessions}
         activeId={active?.id ?? null}
         onSelect={selectSession}
-        onNew={() => void newConversation()}
+        onNew={(lang) => void newConversation(lang)}
+        onActivate={activateOrToast}
+        onAddLanguage={() => setAddingLanguage(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenPage={setPage}
         page={page}
@@ -127,14 +187,23 @@ function App() {
       <main className="flex min-w-0 flex-1 flex-col">
         <LlmBanner status={llm.status} checking={llm.checking} onRetry={() => void llm.recheck()} />
         {page === "progress" ? (
-          <ProgressPage targetLang={profile?.targetLang ?? "en"} />
+          activeLang && (
+            <ProgressPage
+              // A fresh page (and "Loading…") per language.
+              key={activeLang}
+              targetLang={activeLang}
+              languages={languages}
+              onSelectLanguage={activateOrToast}
+            />
+          )
         ) : page === "models" && settings ? (
-          <ModelsPage settings={settings} />
+          <ModelsPage settings={settings} language={activeView} />
         ) : active && !active.endedAt ? (
           <ChatView
             key={active.id}
             sessionId={active.id}
             model={activeModel}
+            languageName={languageView(supported, active.targetLang).name}
             onTurnDone={refreshSessions}
             onTurnFailed={() => void llm.recheck()}
             onBusyChange={setBusy}
@@ -152,6 +221,7 @@ function App() {
           />
         ) : (
           <Welcome
+            languageName={activeView?.name ?? null}
             hasModel={!!settings?.llm.model}
             onNew={() => void newConversation()}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -164,10 +234,20 @@ function App() {
         <SetupWizard settings={settings} onDone={setSettings} />
       ) : null}
 
+      {addingLanguage && (
+        <AddLanguageDialog
+          supported={supported}
+          added={learnerLangs.map((l) => l.targetLang)}
+          onAdd={addLanguage}
+          onCancel={() => setAddingLanguage(false)}
+        />
+      )}
+
       {settingsOpen && settings && profile && (
         <SettingsDialog
           settings={settings}
           profile={profile}
+          languageName={activeView?.name ?? null}
           onSettingsChange={setSettings}
           onProfileChange={setProfile}
           onClose={() => setSettingsOpen(false)}
@@ -180,10 +260,12 @@ function App() {
 }
 
 function Welcome({
+  languageName,
   hasModel,
   onNew,
   onOpenSettings,
 }: {
+  languageName: string | null;
   hasModel: boolean;
   onNew: () => void;
   onOpenSettings: () => void;
@@ -192,7 +274,8 @@ function Welcome({
     <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
       <h1 className="text-3xl font-semibold">Ready to practice?</h1>
       <p className="max-w-md text-slate-600">
-        Chat with a friendly tutor in English. Everything runs on your computer.
+        Chat with a friendly tutor{languageName ? ` in ${languageName}` : ""}. Everything runs on
+        your computer.
       </p>
       {hasModel ? (
         <button

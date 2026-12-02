@@ -15,6 +15,8 @@ import { PushToTalk } from "./PushToTalk";
 interface Props {
   sessionId: string;
   model: string;
+  /** The session's language, for the input placeholder ("Spanish"). */
+  languageName: string;
   /** Called after each completed turn (to refresh the session list). */
   onTurnDone: () => void;
   /** Called when a turn fails (App re-checks whether the LLM is reachable). */
@@ -39,6 +41,7 @@ interface WordView {
 export function ChatView({
   sessionId,
   model,
+  languageName,
   onTurnDone,
   onTurnFailed,
   onBusyChange,
@@ -390,7 +393,7 @@ export function ChatView({
               onKeyDown={onKeyDown}
               rows={2}
               maxLength={2000}
-              placeholder="…or type in English (Enter to send)"
+              placeholder={`…or type in ${languageName} (Enter to send)`}
               className="min-h-[44px] flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             />
             <button

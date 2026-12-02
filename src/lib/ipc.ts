@@ -366,6 +366,11 @@ export const api = {
     invoke<Profile>("update_profile", { nativeLang, cefrLevel }),
   /** Make one of the learner's languages the active one. */
   setActiveLanguage: (targetLang: string) => invoke<Profile>("set_active_language", { targetLang }),
+  /** The learner's languages with their levels, oldest first. */
+  listLearnerLanguages: () => invoke<LearnerLanguage[]>("list_learner_languages"),
+  /** Start learning a supported language. Doesn't make it active. */
+  addLearnerLanguage: (targetLang: string, cefrLevel: CefrLevel) =>
+    invoke<LearnerLanguage>("add_learner_language", { targetLang, cefrLevel }),
   updateLearnerLanguage: (targetLang: string, cefrLevel: CefrLevel) =>
     invoke<LearnerLanguage>("update_learner_language", { targetLang, cefrLevel }),
 

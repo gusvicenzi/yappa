@@ -153,7 +153,7 @@ On Windows, M6 has no voice for es/pt/it: the router returns a clear error, and 
 └────────────────────────────┘
 ```
 
-`[ES]` stands for the flag SVG. Flags are vendored SVGs from `flag-icons` (MIT), one React component per flag. Emoji flags don't render on Windows (they show "ES" letters). The language name is always shown next to the flag, because a flag stands for a country, not a language. Settings → "Your level" edits the active language's level.
+`[ES]` stands for the flag SVG. Flags are vendored 4:3 SVGs from `flag-icons` (MIT, license kept next to them) in `src/components/flags/`, rendered by one `<Flag flag code>` component as `<img>` (Vite serves them as files, so the 80 KB Spanish coat of arms stays out of the JS bundle). A pack whose flag isn't vendored shows a code badge ("FR"). A section never toggled is open only while active; a toggle is remembered in `localStorage`. Clicking another section's name, opening one of its conversations or pressing its "+" makes it active. The add-language dialog (`list_languages` + `add_learner_language`, then `set_active_language`) shows the packs as a flag grid with a level picker. Progress has a flag tab strip that also switches the active language; Models marks speech models that can't handle the active language. Emoji flags don't render on Windows (they show "ES" letters). The language name is always shown next to the flag, because a flag stands for a country, not a language. Settings → "Your level" edits the active language's level.
 
 ## Language-agnostic design (summary)
 

@@ -11,6 +11,7 @@ import {
   type ModelsOverview,
   type Settings,
 } from "../lib/ipc";
+import type { LanguageView } from "../lib/languages";
 import { toast } from "../lib/toast";
 import { LicenseDialog } from "./LicenseDialog";
 
@@ -19,8 +20,23 @@ const KIND_TITLES: Record<ModelKind, string> = {
   vad: "Voice detection",
 };
 
-/** Model manager: Yappa's downloaded models, disk usage, and Ollama's tutor models. */
-export function ModelsPage({ settings }: { settings: Settings }) {
+/** Does model `m` handle language `code` ("pt-BR" matches a "pt" model)? */
+function supportsLanguage(m: ModelStatus, code: string): boolean {
+  const primary = code.split("-")[0];
+  return m.languages.some((l) => l === "*" || l === code || l === primary);
+}
+
+/**
+ * Model manager: Yappa's downloaded models, disk usage, and Ollama's tutor
+ * models. Speech models are labeled for the active `language`.
+ */
+export function ModelsPage({
+  settings,
+  language,
+}: {
+  settings: Settings;
+  language: LanguageView | null;
+}) {
   const [overview, setOverview] = useState<ModelsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
@@ -89,6 +105,7 @@ export function ModelsPage({ settings }: { settings: Settings }) {
           <p className="mt-1 text-sm text-slate-600">
             Everything runs on this computer. Models are downloaded only when you ask, after you
             accept their license.
+            {language && ` Speech models are marked for ${language.name}, your active language.`}
           </p>
         </div>
 
@@ -129,6 +146,11 @@ export function ModelsPage({ settings }: { settings: Settings }) {
                         key={m.id}
                         model={m}
                         inUse={usage(m) !== null && m.installed}
+                        unsupported={
+                          language && m.kind === "stt" && !supportsLanguage(m, language.code)
+                            ? `Not for ${language.name}`
+                            : null
+                        }
                         progress={progress?.id === m.id ? progress : null}
                         busy={!!progress}
                         confirming={confirmDelete === m.id}
@@ -162,6 +184,7 @@ export function ModelsPage({ settings }: { settings: Settings }) {
 function ModelRow({
   model: m,
   inUse,
+  unsupported,
   progress,
   busy,
   confirming,
@@ -173,6 +196,8 @@ function ModelRow({
 }: {
   model: ModelStatus;
   inUse: boolean;
+  /** Label when the model can't handle the active language. */
+  unsupported: string | null;
   progress: DownloadProgress | null;
   busy: boolean;
   confirming: boolean;
@@ -193,6 +218,11 @@ function ModelRow({
             {inUse && (
               <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-800">
                 In use
+              </span>
+            )}
+            {unsupported && (
+              <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                {unsupported}
               </span>
             )}
           </p>

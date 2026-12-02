@@ -1,10 +1,21 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, errorMessage, type PatternStatus, type ProgressSummary } from "../lib/ipc";
+import { Flag } from "./flags/Flag";
+import type { SidebarLanguage } from "./Sidebar";
 
 /** Days shown in the practice chart. Matches the backend's window. */
 const CHART_DAYS = 30;
 
-export function ProgressPage({ targetLang }: { targetLang: string }) {
+/** Progress for one language; the tab strip switches the active language. */
+export function ProgressPage({
+  targetLang,
+  languages,
+  onSelectLanguage,
+}: {
+  targetLang: string;
+  languages: SidebarLanguage[];
+  onSelectLanguage: (lang: string) => void;
+}) {
   const [data, setData] = useState<ProgressSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -15,20 +26,57 @@ export function ProgressPage({ targetLang }: { targetLang: string }) {
       .catch((e: unknown) => setError(errorMessage(e)));
   }, [targetLang]);
 
+  const name = languages.find((l) => l.targetLang === targetLang)?.view.name ?? targetLang;
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
+        <h1 className="text-2xl font-semibold tracking-tight">Your {name} progress</h1>
+        {languages.length > 1 && (
+          <div role="tablist" aria-label="Language" className="flex flex-wrap gap-2">
+            {languages.map((l) => {
+              const selected = l.targetLang === targetLang;
+              return (
+                <button
+                  key={l.targetLang}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => onSelectLanguage(l.targetLang)}
+                  className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
+                    selected
+                      ? "border-indigo-500 bg-indigo-50 text-indigo-900"
+                      : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
+                >
+                  <Flag flag={l.view.flag} code={l.targetLang} />
+                  {l.view.name}
+                  <span className="text-xs text-slate-500">{l.cefrLevel}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <ProgressBody data={data} error={error} />
+      </div>
+    </div>
+  );
+}
+
+function ProgressBody({ data, error }: { data: ProgressSummary | null; error: string | null }) {
   if (error) {
     return (
-      <p className="m-6 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+      <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
         {error}
       </p>
     );
   }
-  if (!data) return <p className="p-6 text-sm text-slate-500">Loading…</p>;
+  if (!data) return <p className="text-sm text-slate-500">Loading…</p>;
 
   const { totals } = data;
   if (totals.messages === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-        <h1 className="text-2xl font-semibold">No progress yet</h1>
+      <div className="flex flex-col items-center gap-2 p-8 text-center">
+        <h2 className="text-xl font-semibold">No progress yet</h2>
         <p className="max-w-md text-slate-600">
           Have a conversation with your tutor. Your recurring mistakes, topics and new words will
           show up here.
@@ -38,70 +86,64 @@ export function ProgressPage({ targetLang }: { targetLang: string }) {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Your progress</h1>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <Stat label="Conversations" value={totals.sessions} />
-          <Stat label="Messages" value={totals.messages} />
-          <Stat label="Corrections" value={totals.corrections} />
-          <Stat label="Words used" value={totals.words} />
-          <Stat label="Mistakes mastered" value={totals.patternsMastered} />
-        </div>
-
-        <Section title="Messages per day" note={`last ${CHART_DAYS} days`}>
-          <PracticeChart sessions={data.recentSessions} />
-        </Section>
-
-        <Section title="Recurring mistakes" note="most frequent first">
-          {data.patterns.length === 0 ? (
-            <Empty>No recurring mistakes so far. Nice!</Empty>
-          ) : (
-            <PatternList patterns={data.patterns} />
-          )}
-        </Section>
-
-        <Section title="Topics you've talked about">
-          {data.topics.length === 0 ? (
-            <Empty>Topics appear once your messages are checked.</Empty>
-          ) : (
-            <ul className="flex flex-wrap gap-2">
-              {data.topics.map((t) => (
-                <li
-                  key={t.name}
-                  className="rounded-full border border-slate-200 bg-white px-3 py-1 text-sm"
-                >
-                  {t.name}
-                  <span className="ml-1.5 text-xs text-slate-500">{t.mentions}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-
-        <Section title="Words you've used" note="newest first">
-          {data.recentWords.length === 0 ? (
-            <Empty>Words appear once your messages are checked.</Empty>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5">
-              {data.recentWords.map((w) => (
-                <li
-                  key={w.lemma}
-                  className="rounded-md bg-slate-100 px-2 py-0.5 text-sm text-slate-800"
-                >
-                  {w.lemma}
-                  {w.timesMisused > 0 && (
-                    <span className="ml-1 text-xs text-amber-700">
-                      · mixed up {w.timesMisused}×
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
+    <div className="flex flex-col gap-8">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <Stat label="Conversations" value={totals.sessions} />
+        <Stat label="Messages" value={totals.messages} />
+        <Stat label="Corrections" value={totals.corrections} />
+        <Stat label="Words used" value={totals.words} />
+        <Stat label="Mistakes mastered" value={totals.patternsMastered} />
       </div>
+
+      <Section title="Messages per day" note={`last ${CHART_DAYS} days`}>
+        <PracticeChart sessions={data.recentSessions} />
+      </Section>
+
+      <Section title="Recurring mistakes" note="most frequent first">
+        {data.patterns.length === 0 ? (
+          <Empty>No recurring mistakes so far. Nice!</Empty>
+        ) : (
+          <PatternList patterns={data.patterns} />
+        )}
+      </Section>
+
+      <Section title="Topics you've talked about">
+        {data.topics.length === 0 ? (
+          <Empty>Topics appear once your messages are checked.</Empty>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {data.topics.map((t) => (
+              <li
+                key={t.name}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-sm"
+              >
+                {t.name}
+                <span className="ml-1.5 text-xs text-slate-500">{t.mentions}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section title="Words you've used" note="newest first">
+        {data.recentWords.length === 0 ? (
+          <Empty>Words appear once your messages are checked.</Empty>
+        ) : (
+          <ul className="flex flex-wrap gap-1.5">
+            {data.recentWords.map((w) => (
+              <li
+                key={w.lemma}
+                className="rounded-md bg-slate-100 px-2 py-0.5 text-sm text-slate-800"
+              >
+                {w.lemma}
+                {w.timesMisused > 0 && (
+                  <span className="ml-1 text-xs text-amber-700">· mixed up {w.timesMisused}×</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
     </div>
   );
 }

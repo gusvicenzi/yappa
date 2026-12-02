@@ -4,6 +4,7 @@ use crate::db::learner_languages::{self, LearnerLanguage};
 use crate::db::profiles::{self, Profile};
 use crate::error::AppResult;
 use crate::state::AppState;
+use crate::tutor::language;
 
 #[tauri::command]
 pub async fn get_profile(state: State<'_, AppState>) -> AppResult<Profile> {
@@ -39,4 +40,24 @@ pub async fn update_learner_language(
 ) -> AppResult<LearnerLanguage> {
     let profile = profiles::ensure_default(&state.db).await?;
     learner_languages::update_level(&state.db, &profile.id, &target_lang, &cefr_level).await
+}
+
+/// The learner's languages with their levels, in the order they were added.
+#[tauri::command]
+pub async fn list_learner_languages(state: State<'_, AppState>) -> AppResult<Vec<LearnerLanguage>> {
+    let profile = profiles::ensure_default(&state.db).await?;
+    learner_languages::list(&state.db, &profile.id).await
+}
+
+/// Start learning a supported language at `cefr_level`. It doesn't become
+/// active by itself; the UI calls `set_active_language` next.
+#[tauri::command]
+pub async fn add_learner_language(
+    state: State<'_, AppState>,
+    target_lang: String,
+    cefr_level: String,
+) -> AppResult<LearnerLanguage> {
+    language::require(&target_lang)?;
+    let profile = profiles::ensure_default(&state.db).await?;
+    learner_languages::add(&state.db, &profile.id, &target_lang, &cefr_level).await
 }

@@ -17,6 +17,8 @@ import { VoiceSettings } from "./VoiceSettings";
 interface Props {
   settings: Settings;
   profile: Profile;
+  /** The active language's name, for "Your Spanish level". */
+  languageName: string | null;
   onSettingsChange: (s: Settings) => void;
   onProfileChange: (p: Profile) => void;
   onClose: () => void;
@@ -25,6 +27,7 @@ interface Props {
 export function SettingsDialog({
   settings,
   profile,
+  languageName,
   onSettingsChange,
   onProfileChange,
   onClose,
@@ -241,7 +244,7 @@ export function SettingsDialog({
         <section className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <label htmlFor="cefr" className="text-sm font-medium">
-              Your English level
+              {languageName ? `Your ${languageName} level` : "Your level"}
             </label>
             <select
               id="cefr"
