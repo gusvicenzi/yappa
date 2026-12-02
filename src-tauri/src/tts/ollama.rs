@@ -136,6 +136,10 @@ impl TtsEngine for OllamaTts {
         &["en", "es", "pt-BR"]
     }
 
+    fn accent_note(&self, lang: &str) -> Option<&'static str> {
+        language::pack(lang).and_then(|p| p.phonon_accent)
+    }
+
     async fn voices(&self, lang: &str) -> AppResult<Vec<Voice>> {
         let model = self.model_for(lang);
         let resp = self
@@ -283,6 +287,11 @@ mod tests {
         assert_eq!(engine.model_for("en"), "phonon");
         assert_eq!(engine.model_for("es"), "phonon:es");
         assert_eq!(engine.model_for("pt-BR"), "phonon:pt");
+        assert_eq!(
+            engine.accent_note("pt-BR"),
+            Some("European Portuguese accent")
+        );
+        assert_eq!(engine.accent_note("es"), None);
         assert!(
             model_missing("phonon:es")
                 .to_string()

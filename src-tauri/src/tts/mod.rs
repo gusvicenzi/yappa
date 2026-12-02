@@ -72,6 +72,12 @@ pub trait TtsEngine: Send + Sync {
     async fn voices(&self, lang: &str) -> AppResult<Vec<Voice>>;
     async fn synthesize(&self, text: &str, opts: &TtsOptions) -> AppResult<AudioClip>;
 
+    /// A caveat about how this engine speaks `lang` ("European Portuguese
+    /// accent"), shown next to its name in Settings. Most engines have none.
+    fn accent_note(&self, _lang: &str) -> Option<&'static str> {
+        None
+    }
+
     /// Rust note: a trait method with a body is a default implementation;
     /// engines get it for free, like a method on a TS base class.
     fn speaks(&self, lang: &str) -> bool {

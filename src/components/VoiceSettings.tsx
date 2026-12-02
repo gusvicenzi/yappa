@@ -162,6 +162,7 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
                       {info.engines.map((e) => (
                         <option key={e.id} value={e.id}>
                           {e.name}
+                          {e.accentNote ? ` · ${e.accentNote}` : ""}
                         </option>
                       ))}
                     </select>

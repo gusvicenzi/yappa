@@ -323,6 +323,8 @@ export interface Voice {
 export interface TtsEngineOption {
   id: string;
   name: string;
+  /** How it differs for this language, e.g. "European Portuguese accent". */
+  accentNote: string | null;
 }
 
 /** Voice options for one language (Rust `TtsInfo`). */

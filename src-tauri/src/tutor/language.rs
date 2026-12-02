@@ -52,6 +52,9 @@ pub struct LanguagePack {
     /// CC BY-NC 4.0 (non-commercial), so they are never the default engine
     /// and the learner pulls them on purpose.
     pub phonon_model: Option<&'static str>,
+    /// Set when the `phonon_model` voice speaks another variety than the
+    /// pack's, shown next to the engine in Settings so the learner knows.
+    pub phonon_accent: Option<&'static str>,
 }
 
 /// Pattern keys that mean the same thing in every language. The model reuses
@@ -177,6 +180,7 @@ pub const ENGLISH: LanguagePack = LanguagePack {
     preferred_tts: "ollama",
     system_voice_locales: &["en-US", "en-GB"],
     phonon_model: None,
+    phonon_accent: None,
 };
 
 pub const SPANISH: LanguagePack = LanguagePack {
@@ -238,6 +242,7 @@ pub const SPANISH: LanguagePack = LanguagePack {
         "es-MX", "es-US", "es-419", "es-AR", "es-CO", "es-CL", "es-ES",
     ],
     phonon_model: Some("phonon:es"),
+    phonon_accent: None,
 };
 
 pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
@@ -302,7 +307,10 @@ pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
     // Brazilian voices only: a European Portuguese voice would model the
     // wrong accent (pt-PT is a separate pack later, see D6).
     system_voice_locales: &["pt-BR"],
+    // Gradium's Portuguese checkpoint has a European accent (heard on this
+    // Mac); the tutor still writes Brazilian Portuguese.
     phonon_model: Some("phonon:pt"),
+    phonon_accent: Some("European Portuguese accent"),
 };
 
 pub const ITALIAN: LanguagePack = LanguagePack {
@@ -369,6 +377,7 @@ pub const ITALIAN: LanguagePack = LanguagePack {
     preferred_tts: "system",
     system_voice_locales: &["it-IT"],
     phonon_model: None,
+    phonon_accent: None,
 };
 
 /// Target languages Yappa supports today.

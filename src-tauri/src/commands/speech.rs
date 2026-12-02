@@ -113,6 +113,8 @@ pub async fn replay_message(
 pub struct TtsEngineOption {
     id: &'static str,
     name: &'static str,
+    /// How it differs for this language, e.g. "European Portuguese accent".
+    accent_note: Option<&'static str>,
 }
 
 /// What the voice settings UI needs for one language.
@@ -144,6 +146,7 @@ async fn tts_info(router: &router::TtsRouter, pack: &LanguagePack) -> TtsInfo {
         .map(|e| TtsEngineOption {
             id: e.id(),
             name: e.name(),
+            accent_note: e.accent_note(pack.code),
         })
         .collect();
     let mut info = TtsInfo {
