@@ -11,8 +11,8 @@ You talk, Yappa transcribes (Whisper), a local LLM (Ollama) replies as a tutor, 
 | Language | Code | Tutor voice | Speech recognition | Notes |
 |---|---|---|---|---|
 | 🇬🇧 English | `en` | Phonon via Ollama (`ollama pull phonon`), or a macOS voice | any Whisper model (`.en` models too) | |
-| 🇪🇸 Spanish | `es` | macOS voice (Paulina, Mónica…) | multilingual Whisper (small or larger) | Neutral Latin American Spanish (tú, ustedes) |
-| 🇧🇷 Portuguese (Brazil) | `pt-BR` | macOS voice (Luciana…) | multilingual Whisper (small or larger) | você, a gente; European Portuguese isn't offered yet |
+| 🇪🇸 Spanish | `es` | macOS voice (Paulina, Mónica…), or Phonon (`ollama pull phonon:es`, non-commercial license) | multilingual Whisper (small or larger) | Neutral Latin American Spanish (tú, ustedes) |
+| 🇧🇷 Portuguese (Brazil) | `pt-BR` | macOS voice (Luciana…), or Phonon (`ollama pull phonon:pt`, non-commercial license) | multilingual Whisper (small or larger) | você, a gente; European Portuguese isn't offered yet |
 | 🇮🇹 Italian | `it` | macOS voice (Alice…) | multilingual Whisper (small or larger) | Works best with a 12B+ tutor model (e.g. gemma4:12b) |
 
 Each language has its own conversations, level and progress. Pick them in the first-run wizard, or with **+ Add a language** in the sidebar.

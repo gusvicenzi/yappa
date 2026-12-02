@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::tts::ollama::OllamaTts;
     use crate::tts::stub::StubTts;
-    use crate::tutor::language::{ENGLISH, SPANISH};
+    use crate::tutor::language::{ENGLISH, ITALIAN, SPANISH};
 
     fn router(by_lang: &[(&str, &str)]) -> TtsRouter {
         let ollama = OllamaTts::new("http://127.0.0.1:11434", "phonon").unwrap();
@@ -126,18 +126,27 @@ mod tests {
 
     #[test]
     fn a_language_without_an_engine_is_a_clear_error() {
-        let err = router(&[]).engine_for(&SPANISH).err().unwrap();
+        let err = router(&[]).engine_for(&ITALIAN).err().unwrap();
         assert_eq!(err.kind(), "invalid");
         let msg = err.to_string();
-        assert!(msg.contains("No voice for Spanish"), "{msg}");
+        assert!(msg.contains("No voice for Italian"), "{msg}");
         assert!(msg.contains("\"system\""), "{msg}");
-        assert!(router(&[]).engines_for(&SPANISH).is_empty());
+        assert!(router(&[]).engines_for(&ITALIAN).is_empty());
+    }
+
+    #[test]
+    fn spanish_can_pick_phonon() {
+        let r = router(&[("es", "ollama")]);
+        assert_eq!(r.engine_for(&SPANISH).unwrap().id(), "ollama");
+        assert_eq!(r.engines_for(&SPANISH).len(), 1);
+        // Not picked: the pack still prefers the system voices.
+        assert_eq!(router(&[]).engine_id(&SPANISH), "system");
     }
 
     #[test]
     fn an_engine_that_cant_speak_the_language_is_refused() {
-        let err = router(&[("es", "ollama")])
-            .engine_for(&SPANISH)
+        let err = router(&[("it", "ollama")])
+            .engine_for(&ITALIAN)
             .err()
             .unwrap();
         assert!(err.to_string().contains("Phonon"), "{err}");

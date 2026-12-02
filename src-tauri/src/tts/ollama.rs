@@ -1,5 +1,7 @@
 //! Text-to-speech through Ollama's OpenAI-compatible speech endpoint
-//! (`POST /v1/audio/speech`), served by the Phonon model.
+//! (`POST /v1/audio/speech`), served by the Phonon models: the configured
+//! model (`phonon`, English, Apache-2.0) for English, and the pack's
+//! `phonon_model` (`phonon:es`, `phonon:pt`, CC BY-NC 4.0) for the others.
 //!
 //! Docs: https://docs.ollama.com/capabilities/speech
 //! - `response_format: "pcm"` returns raw 16-bit little-endian mono at 24 kHz.
@@ -14,6 +16,7 @@ use serde::Serialize;
 
 use super::{AudioClip, TtsCapabilities, TtsEngine, TtsOptions, Voice};
 use crate::error::{AppError, AppResult};
+use crate::tutor::language;
 
 pub const ID: &str = "ollama";
 pub const DEFAULT_MODEL: &str = "phonon";
@@ -38,6 +41,14 @@ impl OllamaTts {
             base_url: base_url.trim_end_matches('/').to_string(),
             model: model.to_string(),
         })
+    }
+
+    /// The Phonon tag that speaks `lang`: the pack's own model, else the
+    /// configured (English) one.
+    fn model_for(&self, lang: &str) -> &str {
+        language::pack(lang)
+            .and_then(|p| p.phonon_model)
+            .unwrap_or(&self.model)
     }
 
     fn transport_err(&self, e: reqwest::Error) -> AppError {
@@ -119,22 +130,23 @@ impl TtsEngine for OllamaTts {
         TtsCapabilities { speed: false }
     }
 
-    /// The Apache-2.0 `phonon` tag is English-only (the multilingual tags
-    /// are non-commercial, see PLAN M6).
+    /// English plus every pack with a `phonon_model` (a test keeps the two
+    /// in sync).
     fn languages(&self) -> &'static [&'static str] {
-        &["en"]
+        &["en", "es", "pt-BR"]
     }
 
-    async fn voices(&self, _lang: &str) -> AppResult<Vec<Voice>> {
+    async fn voices(&self, lang: &str) -> AppResult<Vec<Voice>> {
+        let model = self.model_for(lang);
         let resp = self
             .client
             .post(format!("{}/api/show", self.base_url))
-            .json(&serde_json::json!({ "model": self.model }))
+            .json(&serde_json::json!({ "model": model }))
             .send()
             .await
             .map_err(|e| self.transport_err(e))?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(model_missing(&self.model));
+            return Err(model_missing(model));
         }
         let show: serde_json::Value = resp
             .error_for_status()
@@ -155,8 +167,9 @@ impl TtsEngine for OllamaTts {
         }
         // Sentences are far below the limit; this only guards odd input.
         let input: String = text.chars().take(MAX_INPUT_CHARS).collect();
+        let model = self.model_for(&opts.lang);
         let body = SpeechRequest {
-            model: &self.model,
+            model,
             input: &input,
             voice: opts.voice.as_deref().filter(|v| !v.is_empty()),
             response_format: "pcm",
@@ -182,7 +195,7 @@ impl TtsEngine for OllamaTts {
                 })
                 .unwrap_or_else(|| format!("HTTP {status}: {text}"));
             if status == reqwest::StatusCode::NOT_FOUND || message.contains("not found") {
-                return Err(model_missing(&self.model));
+                return Err(model_missing(model));
             }
             return Err(tts_err(message));
         }
@@ -196,8 +209,16 @@ impl TtsEngine for OllamaTts {
 }
 
 fn model_missing(model: &str) -> AppError {
+    let license = if language::SUPPORTED
+        .iter()
+        .any(|p| p.phonon_model == Some(model))
+    {
+        " Its license (CC BY-NC 4.0) allows non-commercial use only."
+    } else {
+        ""
+    };
     AppError::Invalid(format!(
-        "The speech model '{model}' isn't installed in Ollama. Run `ollama pull {model}`."
+        "The speech model '{model}' isn't installed in Ollama. Run `ollama pull {model}`.{license}"
     ))
 }
 
@@ -241,6 +262,37 @@ mod tests {
         );
         assert_eq!(parse_voices(&objects)[0].id, "freya");
         assert!(parse_voices(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn languages_match_the_packs_with_a_phonon_model() {
+        let engine = OllamaTts::new("http://localhost:11434", DEFAULT_MODEL).unwrap();
+        let mut expected = vec!["en"];
+        expected.extend(
+            language::SUPPORTED
+                .iter()
+                .filter(|p| p.phonon_model.is_some())
+                .map(|p| p.code),
+        );
+        assert_eq!(engine.languages(), expected.as_slice());
+    }
+
+    #[test]
+    fn picks_the_model_by_language() {
+        let engine = OllamaTts::new("http://localhost:11434", "phonon").unwrap();
+        assert_eq!(engine.model_for("en"), "phonon");
+        assert_eq!(engine.model_for("es"), "phonon:es");
+        assert_eq!(engine.model_for("pt-BR"), "phonon:pt");
+        assert!(
+            model_missing("phonon:es")
+                .to_string()
+                .contains("non-commercial")
+        );
+        assert!(
+            !model_missing("phonon")
+                .to_string()
+                .contains("non-commercial")
+        );
     }
 
     #[test]

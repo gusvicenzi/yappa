@@ -46,6 +46,12 @@ pub struct LanguagePack {
     pub preferred_tts: &'static str,
     /// BCP-47 locales of the OS voices that suit this language.
     pub system_voice_locales: &'static [&'static str],
+    /// Ollama Phonon tag for this language. `None` for English, which uses
+    /// the configured `tts.ollamaModel` (the Apache-2.0 `phonon`), and for
+    /// languages Phonon doesn't speak. Gradium's non-English checkpoints are
+    /// CC BY-NC 4.0 (non-commercial), so they are never the default engine
+    /// and the learner pulls them on purpose.
+    pub phonon_model: Option<&'static str>,
 }
 
 /// Pattern keys that mean the same thing in every language. The model reuses
@@ -170,6 +176,7 @@ pub const ENGLISH: LanguagePack = LanguagePack {
 {"corrections":[{"kind":"grammar","original":"Last week I go","suggestion":"Last week I went","explanation":"'Last week' is in the past, so use the past simple: 'went'.","severity":2,"pattern_key":"verb_tense","pattern_description":"Choosing the right tense for the time"},{"kind":"grammar","original":"we swimmed","suggestion":"we swam","explanation":"'Swim' is irregular. The past simple is 'swam'.","severity":2,"pattern_key":"past_simple_form","pattern_description":"Past simple forms"}],"topics":[{"name":"beach trip","category":"travel"}],"vocabulary":[{"word":"week","lemma":"week","misused":false},{"word":"go","lemma":"go","misused":true},{"word":"beach","lemma":"beach","misused":false},{"word":"friends","lemma":"friend","misused":false},{"word":"swimmed","lemma":"swim","misused":true}]}"#,
     preferred_tts: "ollama",
     system_voice_locales: &["en-US", "en-GB"],
+    phonon_model: None,
 };
 
 pub const SPANISH: LanguagePack = LanguagePack {
@@ -230,6 +237,7 @@ pub const SPANISH: LanguagePack = LanguagePack {
     system_voice_locales: &[
         "es-MX", "es-US", "es-419", "es-AR", "es-CO", "es-CL", "es-ES",
     ],
+    phonon_model: Some("phonon:es"),
 };
 
 pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
@@ -294,6 +302,7 @@ pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
     // Brazilian voices only: a European Portuguese voice would model the
     // wrong accent (pt-PT is a separate pack later, see D6).
     system_voice_locales: &["pt-BR"],
+    phonon_model: Some("phonon:pt"),
 };
 
 pub const ITALIAN: LanguagePack = LanguagePack {
@@ -359,6 +368,7 @@ pub const ITALIAN: LanguagePack = LanguagePack {
 {"corrections":[{"kind":"grammar","original":"ho andato","suggestion":"sono andato","explanation":"'Andare' è un verbo di movimento e nel passato prossimo usa 'essere': 'sono andato'.","severity":2,"pattern_key":"auxiliary_essere_avere","pattern_description":"Essere or avere in compound tenses"},{"kind":"grammar","original":"a la spiaggia","suggestion":"alla spiaggia","explanation":"'A' e 'la' si uniscono e diventano 'alla'.","severity":1,"pattern_key":"articulated_prepositions","pattern_description":"Prepositions joined with articles"},{"kind":"grammar","original":"i mio amici","suggestion":"i miei amici","explanation":"'Amici' è plurale, quindi anche il possessivo va al plurale: 'miei'.","severity":2,"pattern_key":"number_agreement","pattern_description":"Singular and plural agreement"},{"kind":"grammar","original":"molto freddo","suggestion":"molto fredda","explanation":"'Acqua' è femminile, quindi l'aggettivo va al femminile: 'fredda'.","severity":1,"pattern_key":"gender_agreement","pattern_description":"Gender agreement of articles and adjectives"}],"topics":[{"name":"giornata al mare","category":"travel"}],"vocabulary":[{"word":"sabato","lemma":"sabato","misused":false},{"word":"andato","lemma":"andare","misused":true},{"word":"spiaggia","lemma":"spiaggia","misused":false},{"word":"amici","lemma":"amico","misused":false},{"word":"acqua","lemma":"acqua","misused":false},{"word":"freddo","lemma":"freddo","misused":true}]}"#,
     preferred_tts: "system",
     system_voice_locales: &["it-IT"],
+    phonon_model: None,
 };
 
 /// Target languages Yappa supports today.
