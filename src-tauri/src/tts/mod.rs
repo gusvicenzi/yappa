@@ -1,5 +1,6 @@
 //! Text-to-speech engines behind the `TtsEngine` trait.
 
+pub mod google;
 pub mod ollama;
 pub mod router;
 pub mod stub;

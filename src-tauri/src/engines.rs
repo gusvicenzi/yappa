@@ -13,6 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::llm::{LlmProvider, ollama::OllamaProvider, stub::StubLlm};
 use crate::settings::Settings;
 use crate::stt::{SttEngine, stub::StubStt, whisper::WhisperStt};
+use crate::tts::google::{GoogleTts, KeySource};
 use crate::tts::{TtsEngine, ollama::OllamaTts, router::TtsRouter, stub::StubTts};
 
 /// Which implementation to use for each engine kind (stored in settings).
@@ -98,6 +99,9 @@ fn build_tts(id: &str, settings: &Settings) -> AppResult<TtsRouter> {
             // Windows yet: there the router says "no voice" and replies are text.
             #[cfg(target_os = "macos")]
             engines.push(Arc::new(crate::tts::system::SystemTts::default()));
+            // Opt-in cloud voices (M8). Always listed; without a key in the
+            // keychain they say where to add one.
+            engines.push(Arc::new(GoogleTts::new(KeySource::Keychain)?));
             Ok(TtsRouter::new(engines, settings.tts.engine_by_lang.clone()))
         }
         "stub" => Ok(TtsRouter::only(Arc::new(StubTts))),
