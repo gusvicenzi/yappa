@@ -212,6 +212,8 @@ Typed text has no confidence data, so it is unaffected.
 
 The summary is 3–4 plain-text sentences written at the learner's level: what they talked about, one thing done well, and one or two things to practice. It is saved to `sessions.summary` and announced with `session://summary { sessionId, summary }`. A failed summary is retried on the next app start, not in a loop.
 
+**Continuing an ended session.** "+ New chat" still ends the open session, so its summary gets written. Ended sessions are not read-only, though: the ended view offers "Continue it", and the next message saved in that session (`text_turn`, or a `voice_turn` that heard speech) calls `sessions::reopen`. That clears `ended_at` and `summary`, so a fresh summary covering the new messages is written the next time it ends. This lets a learner go back to an earlier subject or language.
+
 **Voice activity detection (M5.1, `vad/`).** The mic capture can hand a live copy of its mono chunks (device rate) to a *tap* channel. A `yappa-vad` thread per recording owns the detector and exits when the recording stops and the channel closes:
 - `StreamResampler` (`audio/resample.rs`) brings the chunks to 16 kHz with a moving average plus linear interpolation. That is cheap and good enough for speech/silence; Whisper still gets the full-quality rubato resample of the whole clip.
 - Audio is cut into 512-sample (32 ms) frames, and `SpeechModel::probability` scores each one. `SileroVad` runs Silero v6 with ONNX Runtime (`ort`, one thread). Its inputs are the frame with 64 samples of context from the previous frame, the recurrent `state [2,1,128]`, and `sr`.

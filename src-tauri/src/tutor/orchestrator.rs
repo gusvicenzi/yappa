@@ -73,7 +73,8 @@ pub async fn text_turn(
             "message is too long (max {MAX_USER_TEXT} characters)"
         )));
     }
-    let session = open_session(db, session_id).await?;
+    let session = sessions::get(db, session_id).await?;
+    resume(db, &session).await?;
 
     // `Pending` queues it for correction analysis (run after the turn).
     let user_msg = messages::append(
@@ -102,7 +103,7 @@ pub async fn voice_turn(
     speech: Option<&dyn SentenceSink>,
     emit: impl Fn(TurnEvent),
 ) -> AppResult<Option<Message>> {
-    let session = open_session(db, session_id).await?;
+    let session = sessions::get(db, session_id).await?;
     emit(TurnEvent::Transcribing);
 
     let started = Instant::now();
@@ -116,6 +117,10 @@ pub async fn voice_turn(
         emit(TurnEvent::NothingHeard);
         return Ok(None);
     }
+
+    // Only now that something will be saved: hearing nothing leaves an
+    // ended session (and its summary) alone.
+    resume(db, &session).await?;
 
     // For a spoken user message, `latency_ms` is the transcription time.
     let user_msg = messages::append(
@@ -140,12 +145,13 @@ pub async fn voice_turn(
         .map(Some)
 }
 
-async fn open_session(db: &SqlitePool, session_id: &str) -> AppResult<Session> {
-    let session = sessions::get(db, session_id).await?;
+/// A new message in an ended session continues it: the session is reopened
+/// and its summary is rewritten the next time it ends.
+async fn resume(db: &SqlitePool, session: &Session) -> AppResult<()> {
     if session.ended_at.is_some() {
-        return Err(AppError::Invalid("this session has ended".into()));
+        sessions::reopen(db, &session.id).await?;
     }
-    Ok(session)
+    Ok(())
 }
 
 /// Send the conversation so far to the LLM, stream the reply to `emit`
@@ -355,15 +361,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_empty_text_and_ended_sessions() {
+    async fn rejects_empty_text() {
         let (pool, s) = setup().await;
         let err = text_turn(&pool, &StubLlm, &s.id, "   ", None, |_| {}).await;
         assert_eq!(err.unwrap_err().kind(), "invalid");
-
-        sessions::end(&pool, &s.id).await.unwrap();
-        let err = text_turn(&pool, &StubLlm, &s.id, "hello", None, |_| {}).await;
-        assert_eq!(err.unwrap_err().kind(), "invalid");
         assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_in_an_ended_session_reopens_it() {
+        let (pool, s) = setup().await;
+        text_turn(&pool, &StubLlm, &s.id, "hello", None, |_| {})
+            .await
+            .unwrap();
+        sessions::end(&pool, &s.id).await.unwrap();
+        sessions::set_summary(&pool, &s.id, "Old.").await.unwrap();
+
+        text_turn(&pool, &StubLlm, &s.id, "I'm back", None, |_| {})
+            .await
+            .unwrap();
+        let again = sessions::get(&pool, &s.id).await.unwrap();
+        assert_eq!((again.ended_at, again.summary), (None, None));
+        assert_eq!(messages::list(&pool, &s.id).await.unwrap().len(), 4);
     }
 
     /// Full turn against a real local Ollama with the real prompt:
@@ -462,6 +481,7 @@ mod tests {
             }
         }
         let (pool, s) = setup().await;
+        sessions::end(&pool, &s.id).await.unwrap();
         let events = Mutex::new(Vec::new());
         let out = voice_turn(
             &pool,
@@ -480,6 +500,8 @@ mod tests {
             [TurnEvent::Transcribing, TurnEvent::NothingHeard]
         );
         assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
+        let still = sessions::get(&pool, &s.id).await.unwrap();
+        assert!(still.ended_at.is_some(), "nothing heard: stays ended");
     }
 
     /// The JFK clip through real Whisper + Ollama:

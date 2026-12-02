@@ -87,6 +87,20 @@ pub async fn end(pool: &SqlitePool, id: &str) -> AppResult<Session> {
     get(pool, id).await
 }
 
+/// Reopen an ended session so the learner can continue it. Its summary is
+/// cleared, so a fresh one (covering the new messages) is written the next
+/// time it ends. Reopening an open session is a no-op.
+pub async fn reopen(pool: &SqlitePool, id: &str) -> AppResult<Session> {
+    sqlx::query(
+        "UPDATE sessions SET ended_at = NULL, summary = NULL \
+         WHERE id = ? AND ended_at IS NOT NULL",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    get(pool, id).await
+}
+
 /// Save the end-of-session summary.
 pub async fn set_summary(pool: &SqlitePool, id: &str, summary: &str) -> AppResult<()> {
     let res = sqlx::query("UPDATE sessions SET summary = ? WHERE id = ?")
@@ -166,6 +180,21 @@ pub(crate) mod tests {
         // Second end keeps the first timestamp.
         assert_eq!(end(&pool, &s.id).await.unwrap().ended_at, ended.ended_at);
         assert_eq!(get(&pool, "missing").await.unwrap_err().kind(), "not_found");
+    }
+
+    #[tokio::test]
+    async fn reopen_clears_end_and_summary() {
+        let (pool, s) = setup().await;
+        end(&pool, &s.id).await.unwrap();
+        set_summary(&pool, &s.id, "Old summary.").await.unwrap();
+        let open = reopen(&pool, &s.id).await.unwrap();
+        assert_eq!((open.ended_at, open.summary), (None, None));
+        // Reopening an open session changes nothing.
+        assert_eq!(reopen(&pool, &s.id).await.unwrap().ended_at, None);
+        assert_eq!(
+            reopen(&pool, "missing").await.unwrap_err().kind(),
+            "not_found"
+        );
     }
 
     #[tokio::test]

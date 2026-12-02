@@ -146,6 +146,9 @@ function App() {
             sessionId={active.id}
             summary={sessions.find((s) => s.id === active.id)?.summary ?? null}
             onNew={() => void newConversation()}
+            // Show the chat again; the backend reopens the session when the
+            // next message is sent (and rewrites its summary when it ends).
+            onContinue={() => setActive({ ...active, endedAt: null })}
           />
         ) : (
           <Welcome
@@ -217,10 +220,12 @@ function EndedSession({
   sessionId,
   summary,
   onNew,
+  onContinue,
 }: {
   sessionId: string;
   summary: string | null;
   onNew: () => void;
+  onContinue: () => void;
 }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   useEffect(() => {
@@ -274,8 +279,12 @@ function EndedSession({
         </div>
         <div className="border-t border-slate-200 bg-white px-6 py-4 text-center text-sm text-slate-600">
           This conversation has ended.{" "}
+          <button type="button" onClick={onContinue} className="text-indigo-600 hover:underline">
+            Continue it
+          </button>{" "}
+          or{" "}
           <button type="button" onClick={onNew} className="text-indigo-600 hover:underline">
-            Start a new one
+            start a new one
           </button>
         </div>
       </div>
