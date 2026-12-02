@@ -249,7 +249,9 @@ export function ChatView({
   }, [handsFree]);
 
   // Hands-free may hold a Bluetooth mic open between turns (so AirPods don't
-  // flip audio profiles each turn); let it go when hands-free ends.
+  // flip audio profiles each turn), and on built-in speakers it runs echo
+  // cancellation (which ducks other apps' audio); release both when
+  // hands-free ends or the chat closes.
   useEffect(() => {
     if (!handsFree) return;
     return () => void api.releaseMic().catch(() => {});

@@ -46,7 +46,6 @@ pub trait Output: Send + Sync {
 /// Handle to the speaker. Cheap to share via `Arc`.
 pub struct Playback {
     /// rodio: used whenever no other output is set.
-    #[allow(dead_code)] // M7.4 wires the echo-cancelled path into hands-free
     default: Arc<dyn Output>,
     /// The output in use (`default` unless `set_output` chose another).
     output: RwLock<Arc<dyn Output>>,
@@ -81,7 +80,6 @@ impl Playback {
 
     /// Switch to `output` (`None` = back to the default). Whatever is
     /// playing stops first, so a clip never continues on the old output.
-    #[allow(dead_code)] // M7.4 wires the echo-cancelled path into hands-free
     pub fn set_output(&self, output: Option<Arc<dyn Output>>) {
         self.stop();
         let next = output.unwrap_or_else(|| self.default.clone());

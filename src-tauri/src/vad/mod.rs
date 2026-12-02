@@ -118,13 +118,14 @@ pub struct ListenMode {
 }
 
 impl ListenMode {
-    /// `barge_in`: the setting. `open_speakers`: the tutor plays through the
-    /// computer's own speakers, so the mic hears it as clearly as the
-    /// learner. Without echo cancellation no threshold tells them apart, so
-    /// barge-in is off there.
-    pub fn new(barge_in: bool, open_speakers: bool) -> Self {
+    /// `barge_in`: the setting. `loud_echo`: the tutor plays through the
+    /// computer's own speakers with no echo cancellation (callers pass
+    /// `open_speakers && !echo_cancelled`), so the mic hears it as clearly
+    /// as the learner and no threshold tells them apart. Barge-in is off
+    /// there.
+    pub fn new(barge_in: bool, loud_echo: bool) -> Self {
         Self {
-            over_tutor: if barge_in && !open_speakers {
+            over_tutor: if barge_in && !loud_echo {
                 Listen::OverTutor
             } else {
                 Listen::Muted
@@ -329,6 +330,18 @@ mod tests {
             ListenMode::new(false, true).next(false, now),
             Listen::Normal
         );
+    }
+
+    #[test]
+    fn echo_cancelled_speakers_allow_barge_in() {
+        let now = Instant::now();
+        let mode = |barge_in, open_speakers: bool, echo_cancelled: bool| {
+            ListenMode::new(barge_in, open_speakers && !echo_cancelled).next(true, now)
+        };
+        assert_eq!(mode(true, true, true), Listen::OverTutor);
+        assert_eq!(mode(true, true, false), Listen::Muted, "the fallback");
+        assert_eq!(mode(false, true, true), Listen::Muted, "barge-in off");
+        assert_eq!(mode(true, false, false), Listen::OverTutor, "headphones");
     }
 
     #[test]

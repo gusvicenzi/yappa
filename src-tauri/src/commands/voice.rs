@@ -9,6 +9,7 @@ use cpal::traits::DeviceTrait;
 
 use crate::audio::capture;
 use crate::audio::devices::{self, InputDevice};
+use crate::audio::voice_io::{self, VoiceIo};
 use crate::db::messages::Message;
 use crate::db::sessions;
 use crate::error::{AppError, AppResult};
@@ -46,6 +47,10 @@ struct VadState {
 ///   learner can barge in (stricter threshold, then the tutor stops), or the
 ///   mic is ignored if barge-in is off. The UI ends the turn with
 ///   `stop_recording` when `vad://state` reports `speaking: false`.
+/// - Hands-free on built-in speakers (M7): mic and tutor go through the
+///   echo-cancelling unit (`audio::voice_io`), so barge-in works without
+///   headphones. If it can't start, the mic is ignored while the tutor
+///   talks, as before.
 #[tauri::command]
 pub async fn start_recording(
     app: AppHandle,
@@ -81,11 +86,25 @@ pub async fn start_recording(
     }
 
     let device = settings.audio.input_device.clone();
-    if hands_free {
+    // Checked per recording, so plugging in headphones takes effect on the
+    // next turn.
+    let open_speakers = devices::output_is_built_in_speakers();
+    let echo_cancelled = if hands_free {
         // Before the recording opens, so a Bluetooth mic switches profile
         // once now instead of twice per turn.
         hold_mic(&state, device.as_deref());
-    }
+        echo_cancel(
+            &state,
+            voice_io::wanted(
+                settings.vad.barge_in,
+                open_speakers,
+                devices::is_default_input(device.as_deref()),
+            ),
+        )
+    } else {
+        // Push-to-talk plays through rodio at full quality.
+        echo_cancel(&state, false)
+    };
 
     let mut slot = state.recording.lock().unwrap_or_else(|p| p.into_inner());
     if slot.is_some() {
@@ -96,22 +115,30 @@ pub async fn start_recording(
     // thread flips it and the audio callback reads it.
     let gate = hands_free.then(|| Arc::new(AtomicBool::new(false)));
     let level_app = app.clone();
-    let recording = capture::start(
-        device,
-        Box::new(move |level| {
-            let _ = level_app.emit("audio://level", Level { level });
-        }),
-        vad_model.is_some().then_some(tap),
-        gate.clone(),
-    )?;
+    let on_level: capture::LevelCallback = Box::new(move |level| {
+        let _ = level_app.emit("audio://level", Level { level });
+    });
+    let tap = vad_model.is_some().then_some(tap);
+    let echo_cancelled_mic = echo_cancelled
+        .then(|| {
+            state
+                .voice_io
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .map(|io| io.mic().clone())
+        })
+        .flatten();
+    let recording = match echo_cancelled_mic {
+        Some(mic) => capture::start_on(&mic, voice_io::RATE, on_level, tap, gate.clone())?,
+        None => capture::start(device, on_level, tap, gate.clone())?,
+    };
     if let Some(path) = vad_model {
-        // Checked per recording, so plugging in headphones takes effect on
-        // the next turn.
-        let open_speakers = devices::output_is_built_in_speakers();
-        if hands_free && open_speakers && settings.vad.barge_in {
+        let loud_echo = open_speakers && !echo_cancelled;
+        if hands_free && loud_echo && settings.vad.barge_in {
             tracing::debug!("built-in speakers: ignoring the mic while the tutor talks");
         }
-        let mut listen_mode = ListenMode::new(settings.vad.barge_in, open_speakers);
+        let mut listen_mode = ListenMode::new(settings.vad.barge_in, loud_echo);
         let mode_app = app.clone();
         vad::spawn_listener(
             move || Ok(Box::new(SileroVad::load(&path)?) as Box<dyn vad::SpeechModel>),
@@ -242,8 +269,46 @@ fn hold_mic(state: &AppState, device: Option<&str>) {
     }
 }
 
+/// Turn the echo-cancelling unit on or off (`want`), switching the tutor's
+/// voice to it or back to rodio. Returns whether it's on. A unit that
+/// fails to start is logged and skipped: hands-free then mutes the mic
+/// while the tutor talks, as it did before M7.
+fn echo_cancel(state: &AppState, want: bool) -> bool {
+    let mut current = state.voice_io.lock().unwrap_or_else(|p| p.into_inner());
+    if want == current.is_some() {
+        return want;
+    }
+    if !want {
+        stop_echo_cancel(state, current.take());
+        return false;
+    }
+    match VoiceIo::start() {
+        Ok(io) => {
+            state.speaker.set_output(Some(io.output()));
+            *current = Some(io);
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "echo cancellation unavailable, muting the mic over the tutor");
+            false
+        }
+    }
+}
+
+/// Send the tutor's voice back to rodio, then stop `io` (if any). In that
+/// order, so no clip is left on a unit that's going away.
+fn stop_echo_cancel(state: &AppState, io: Option<VoiceIo>) {
+    if let Some(io) = io {
+        state.speaker.set_output(None);
+        drop(io); // joins the engine thread; the unit stops within a block
+        tracing::debug!("voice processing (echo cancellation) stopped");
+    }
+}
+
 /// Hands-free was switched off (or the chat closed): let a held Bluetooth
-/// mic go, so the headset returns to high-quality playback.
+/// mic go, so the headset returns to high-quality playback, and stop echo
+/// cancellation, so the tutor plays through rodio again and other apps'
+/// audio is no longer ducked.
 #[tauri::command]
 pub async fn release_mic(state: State<'_, AppState>) -> AppResult<()> {
     let hold = state
@@ -253,6 +318,12 @@ pub async fn release_mic(state: State<'_, AppState>) -> AppResult<()> {
         .take();
     // Dropping it joins nothing: the stream thread sees its channel close.
     drop(hold);
+    let io = state
+        .voice_io
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take();
+    stop_echo_cancel(&state, io);
     Ok(())
 }
 

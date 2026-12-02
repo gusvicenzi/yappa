@@ -57,7 +57,6 @@ enum Source {
     },
     /// A mic someone else runs (the echo-cancelling unit, M7), feeding our
     /// sink through a `SinkSlot` until the recording ends.
-    #[allow(dead_code)] // M7.4 wires the echo-cancelled path into hands-free
     Attached(Attached),
 }
 
@@ -136,7 +135,6 @@ pub fn start(
 
 /// Record from a mic someone else runs (`SinkSlot`), at its `sample_rate`
 /// (mono). Fails if another recording is already attached.
-#[allow(dead_code)] // M7.4 wires the echo-cancelled path into hands-free
 pub fn start_on(
     slot: &SinkSlot,
     sample_rate: u32,

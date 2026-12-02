@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::audio::playback::Playback;
+use crate::audio::playback::{Output, Playback};
 use crate::audio::stretch::time_stretch;
 use crate::error::AppError;
 use crate::tts::{TtsEngine, TtsOptions};
@@ -103,6 +103,13 @@ impl Speaker {
             cancel.cancel();
         }
         self.playback.stop();
+    }
+
+    /// Play through `output` from now on (`None` = back to rodio). Stops
+    /// whatever is playing, but not the reply being synthesized: its next
+    /// sentences play on the new output.
+    pub fn set_output(&self, output: Option<Arc<dyn Output>>) {
+        self.playback.set_output(output);
     }
 
     #[cfg(test)]

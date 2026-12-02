@@ -66,6 +66,19 @@ pub fn resolve_input(chosen: Option<&str>) -> AppResult<cpal::Device> {
         .ok_or_else(|| device_err("no microphone found"))
 }
 
+/// Does `chosen` (a settings mic id, `None` = default) resolve to the
+/// system default input? The echo-cancelling unit can only use that one.
+pub fn is_default_input(chosen: Option<&str>) -> bool {
+    let Some(chosen) = chosen else {
+        return true;
+    };
+    let default = cpal::default_host()
+        .default_input_device()
+        .and_then(|d| d.id().ok());
+    let resolved = resolve_input(Some(chosen)).ok().and_then(|d| d.id().ok());
+    default.is_some() && default == resolved
+}
+
 /// Is this a Bluetooth device? Only known on macOS; `false` elsewhere.
 pub fn is_bluetooth(device: &cpal::Device) -> bool {
     #[cfg(target_os = "macos")]

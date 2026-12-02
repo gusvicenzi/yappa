@@ -35,6 +35,16 @@ use crate::tts::AudioClip;
 /// the hardware's own rate internally.
 pub const RATE: u32 = 48_000;
 
+/// Should hands-free run through the echo canceller? Only when barge-in
+/// needs it (`barge_in` on and the tutor plays on the built-in speakers,
+/// where the mic hears it as loudly as the learner) and the unit would
+/// open the mic the learner chose: it always uses the system default input.
+/// Elsewhere (headphones, push-to-talk) rodio and cpal keep full quality
+/// and never duck other apps.
+pub fn wanted(barge_in: bool, open_speakers: bool, mic_is_default: bool) -> bool {
+    barge_in && open_speakers && mic_is_default
+}
+
 /// A clip waiting to play (samples at `RATE`).
 struct Queued {
     samples: Vec<f32>,
@@ -333,6 +343,20 @@ mod tests {
             n += 1;
         }
         n
+    }
+
+    #[test]
+    fn only_built_in_speakers_with_the_default_mic_need_it() {
+        assert!(wanted(true, true, true));
+        assert!(
+            !wanted(false, true, true),
+            "barge-in off: the mic is muted anyway"
+        );
+        assert!(!wanted(true, false, true), "headphones: no echo to cancel");
+        assert!(
+            !wanted(true, true, false),
+            "the unit can't open a chosen mic"
+        );
     }
 
     #[test]

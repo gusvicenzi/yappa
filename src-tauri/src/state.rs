@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use sqlx::SqlitePool;
 
 use crate::audio::capture::{MicHold, Recording};
+use crate::audio::voice_io::VoiceIo;
 use crate::engines::Engines;
 use crate::tutor::analysis_worker::AnalysisWorker;
 use crate::tutor::speech::Speaker;
@@ -30,6 +31,9 @@ pub struct AppState {
     pub recording: Mutex<Option<Recording>>,
     /// Hands-free with a Bluetooth mic: keeps it open between turns.
     pub mic_hold: Mutex<Option<MicHold>>,
+    /// Hands-free on built-in speakers (M7): the echo-cancelling unit that
+    /// owns the mic and speakers while it runs.
+    pub voice_io: Mutex<Option<VoiceIo>>,
     /// Speaks tutor replies; owns the speaker output.
     pub speaker: Speaker,
     /// Background correction analysis; nudge it after each turn.
@@ -53,6 +57,7 @@ impl AppState {
             downloads: ActiveDownloads::default(),
             recording: Mutex::new(None),
             mic_hold: Mutex::new(None),
+            voice_io: Mutex::new(None),
             speaker,
             analysis: AnalysisWorker::default(),
             engines: RwLock::new(engines),
