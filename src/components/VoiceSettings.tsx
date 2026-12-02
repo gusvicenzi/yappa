@@ -153,7 +153,7 @@ export function VoiceSettings({ settings, onSave }: Props) {
               <li key={code} className="space-y-1 px-3 py-2 text-sm">
                 <div className="flex items-center gap-2">
                   <Flag flag={lang.flag} code={lang.code} />
-                  <label htmlFor={`voice-${code}`} className="flex-1 font-medium">
+                  <label htmlFor={`voice-${code}`} className="w-24 shrink-0 font-medium">
                     {lang.name}
                   </label>
                   {info && info.engines.length > 1 && (
@@ -161,7 +161,7 @@ export function VoiceSettings({ settings, onSave }: Props) {
                       aria-label={`Voice engine for ${lang.name}`}
                       value={info.engine}
                       onChange={(e) => pickEngine(code, e.target.value)}
-                      className="rounded-md border border-slate-300 px-2 py-1 text-sm"
+                      className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
                     >
                       {info.engines.map((e) => (
                         <option key={e.id} value={e.id}>
@@ -176,7 +176,7 @@ export function VoiceSettings({ settings, onSave }: Props) {
                         id={`voice-${code}`}
                         value={tts.voiceByLang[code] ?? ""}
                         onChange={(e) => pickVoice(code, e.target.value)}
-                        className="max-w-[45%] rounded-md border border-slate-300 px-2 py-1 text-sm"
+                        className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
                       >
                         <option value="">Default</option>
                         {info.voices.map((v) => (
