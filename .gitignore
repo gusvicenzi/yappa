@@ -20,7 +20,11 @@ src-tauri/gen/schemas/
 *.db-wal
 .env
 .env.*
-models/
+# Downloaded model files (the app keeps its own in <app_data_dir>/models).
+# Anchored so it doesn't hide the src-tauri/src/models module.
+/models/
+*.onnx
+ggml-*.bin
 
 # OS / editors
 .DS_Store
