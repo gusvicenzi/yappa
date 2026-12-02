@@ -359,8 +359,7 @@ export function ChatView({
             {phase === "recording" && <StatusBubble mine text="Listening…" />}
             {phase === "listening" && !speaking && (
               <p className="py-1 text-center text-xs text-slate-400">
-                Hands-free: just start talking. Headphones work best, so the mic doesn't hear the
-                tutor.
+                Hands-free: just start talking.
               </p>
             )}
             {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}

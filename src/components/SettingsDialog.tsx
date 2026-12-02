@@ -246,10 +246,11 @@ export function SettingsDialog({
             <span>
               Let me interrupt the tutor (hands-free)
               <span className="block text-xs text-slate-500">
-                Start talking while the tutor speaks and it stops to listen. Needs headphones: on
-                the computer&apos;s own speakers the mic hears the tutor, so Yappa doesn&apos;t
-                listen until it finishes. With other speakers, turn this off if the tutor cuts
-                itself off.
+                Start talking while the tutor speaks and it stops to listen. On a Mac&apos;s
+                built-in speakers, Yappa cancels the tutor&apos;s echo so the mic hears only you
+                (this needs the system&apos;s default mic, and other apps&apos; sound gets a little
+                quieter while hands-free is on). With other speakers, headphones work best: turn
+                this off if the tutor cuts itself off.
               </span>
             </span>
           </label>
