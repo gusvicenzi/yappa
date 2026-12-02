@@ -522,4 +522,43 @@ mod tests {
         let lang = explanation_language(ExplanationLanguage::Native, &p, &language::PORTUGUESE_BR);
         assert_eq!(lang, "Brazilian Portuguese");
     }
+
+    /// Italian prompts, checked word for word (regenerate with
+    /// `YAPPA_UPDATE_SNAPSHOTS=1 cargo test italian_prompts`).
+    #[test]
+    fn italian_prompts_match_snapshots() {
+        let p = profile_in("it", "en", "B1");
+        if std::env::var_os("YAPPA_UPDATE_SNAPSHOTS").is_some() {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tutor/snapshots");
+            for (file, text) in [
+                ("tutor_it_b1.txt", tutor_system_prompt(&p).unwrap()),
+                (
+                    "analysis_it_b1.txt",
+                    analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap(),
+                ),
+                (
+                    "summary_it_b1.txt",
+                    session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+                ),
+            ] {
+                std::fs::write(format!("{dir}/{file}"), text).unwrap();
+            }
+            return;
+        }
+        let tutor = tutor_system_prompt(&p).unwrap();
+        assert!(tutor.contains("practice speaking Italian"));
+        assert!(tutor.contains("tu with the learner"));
+        assert_eq!(tutor, include_str!("snapshots/tutor_it_b1.txt"));
+
+        let analysis = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
+        assert!(analysis.contains("expert Italian teacher"));
+        assert!(analysis.contains("- auxiliary_essere_avere:"));
+        assert!(analysis.contains("ho andato"), "has the example");
+        assert_eq!(analysis, include_str!("snapshots/analysis_it_b1.txt"));
+
+        assert_eq!(
+            session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+            include_str!("snapshots/summary_it_b1.txt")
+        );
+    }
 }

@@ -1240,4 +1240,57 @@ mod tests {
         )
         .await;
     }
+
+    /// Italian quality check (M6.11), like `live_es_analysis`.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_it -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_it_analysis() {
+        check_live_samples(
+            "it",
+            &[
+                (
+                    "Cosa hai fatto ieri sera?",
+                    "Ieri sera ho andato al cinema con le mie amiche.",
+                    &[&["auxiliary_essere_avere"]],
+                ),
+                (
+                    "Dove hai lasciato le chiavi?",
+                    "Le chiavi sono su il tavolo in la cucina.",
+                    &[&["articulated_prepositions", "prepositions"]],
+                ),
+                (
+                    "Com'è il tuo appartamento?",
+                    "La mia casa è molto piccolo ma luminosa.",
+                    &[&["gender_agreement"]],
+                ),
+                (
+                    "Cosa hai comprato al supermercato?",
+                    "Ho comprato lo pane, il latte e due bottiglie d'acqua.",
+                    &[&["articles"]],
+                ),
+                (
+                    "Che programmi hai per il fine settimana?",
+                    "Voglio che tu vieni alla mia festa sabato sera.",
+                    &[&["subjunctive"]],
+                ),
+                (
+                    "Com'è andato il fine settimana?",
+                    "Sabato sono andata al mare con mia sorella e abbiamo mangiato una pizza buonissima.",
+                    &[],
+                ),
+                (
+                    "Cosa ti piace fare nel tempo libero?",
+                    "Mi piace molto leggere, soprattutto i romanzi gialli.",
+                    &[],
+                ),
+                (
+                    "Come stai oggi?",
+                    "Oggi sono un po' stanco perché ieri ho lavorato fino a tardi.",
+                    &[],
+                ),
+            ],
+        )
+        .await;
+    }
 }

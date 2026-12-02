@@ -296,8 +296,73 @@ pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
     system_voice_locales: &["pt-BR"],
 };
 
+pub const ITALIAN: LanguagePack = LanguagePack {
+    code: "it",
+    whisper_lang: "it",
+    name: "Italian",
+    prompt_name: "Italian",
+    native_name: "Italiano",
+    flag: "it",
+    abbreviations: &[
+        "sig", "sigg", "dott", "dr", "prof", "ing", "avv", "ecc", "pag", "p.es", "ca",
+    ],
+    voice_sample: "Ciao! Facciamo un po' di pratica di italiano insieme. Di cosa ti piacerebbe parlare oggi?",
+    tutor_notes: "Use standard Italian and tu with the learner. Keep it natural and conversational.",
+    own_patterns: &[
+        (
+            "articles",
+            "Articles il / lo / l' / la / i / gli / le, also with possessives (la mia casa)",
+        ),
+        (
+            "articulated_prepositions",
+            "Prepositions joined with articles (al, nello, sul, dalla, degli)",
+        ),
+        (
+            "auxiliary_essere_avere",
+            "Essere or avere in compound tenses (sono andato, ho mangiato)",
+        ),
+        (
+            "passato_prossimo_imperfetto",
+            "Passato prossimo vs imperfetto (sono andato ieri, andavo ogni giorno)",
+        ),
+        (
+            "past_participle_agreement",
+            "Past participle agreement (siamo arrivate, li ho visti)",
+        ),
+        (
+            "gender_agreement",
+            "Gender agreement of articles and adjectives (la casa bianca)",
+        ),
+        (
+            "number_agreement",
+            "Singular and plural agreement (i miei amici, le case nuove)",
+        ),
+        (
+            "subjunctive",
+            "Congiuntivo after wishes, opinions and doubt (voglio che tu venga, penso che sia)",
+        ),
+        (
+            "ci_ne_pronouns",
+            "The pronouns ci and ne (ci vado, ne ho due)",
+        ),
+        (
+            "object_pronouns",
+            "Object pronouns and their place (lo vedo, glielo do, dimmelo)",
+        ),
+        ("reflexive_verbs", "Reflexive verbs (mi alzo, si chiama)"),
+        (
+            "verb_conjugation",
+            "Verb endings for the subject and tense (tu parli, loro hanno mangiato)",
+        ),
+    ],
+    analysis_example: r#"Example. Learner: "Sabato scorso ho andato a la spiaggia con i mio amici e l'acqua era molto freddo."
+{"corrections":[{"kind":"grammar","original":"ho andato","suggestion":"sono andato","explanation":"'Andare' è un verbo di movimento e nel passato prossimo usa 'essere': 'sono andato'.","severity":2,"pattern_key":"auxiliary_essere_avere","pattern_description":"Essere or avere in compound tenses"},{"kind":"grammar","original":"a la spiaggia","suggestion":"alla spiaggia","explanation":"'A' e 'la' si uniscono e diventano 'alla'.","severity":1,"pattern_key":"articulated_prepositions","pattern_description":"Prepositions joined with articles"},{"kind":"grammar","original":"i mio amici","suggestion":"i miei amici","explanation":"'Amici' è plurale, quindi anche il possessivo va al plurale: 'miei'.","severity":2,"pattern_key":"number_agreement","pattern_description":"Singular and plural agreement"},{"kind":"grammar","original":"molto freddo","suggestion":"molto fredda","explanation":"'Acqua' è femminile, quindi l'aggettivo va al femminile: 'fredda'.","severity":1,"pattern_key":"gender_agreement","pattern_description":"Gender agreement of articles and adjectives"}],"topics":[{"name":"giornata al mare","category":"travel"}],"vocabulary":[{"word":"sabato","lemma":"sabato","misused":false},{"word":"andato","lemma":"andare","misused":true},{"word":"spiaggia","lemma":"spiaggia","misused":false},{"word":"amici","lemma":"amico","misused":false},{"word":"acqua","lemma":"acqua","misused":false},{"word":"freddo","lemma":"freddo","misused":true}]}"#,
+    preferred_tts: "system",
+    system_voice_locales: &["it-IT"],
+};
+
 /// Target languages Yappa supports today.
-pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH, PORTUGUESE_BR];
+pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH, PORTUGUESE_BR, ITALIAN];
 
 pub fn pack(code: &str) -> Option<LanguagePack> {
     SUPPORTED.iter().copied().find(|p| p.code == code)
@@ -526,6 +591,33 @@ mod tests {
     }
 
     #[test]
+    fn italian_has_its_own_keys() {
+        assert_eq!(pack("it"), Some(ITALIAN));
+        let keys: Vec<_> = ITALIAN.patterns().map(|(k, _)| k).collect();
+        for key in [
+            "articulated_prepositions",
+            "auxiliary_essere_avere",
+            "passato_prossimo_imperfetto",
+            "past_participle_agreement",
+            "gender_agreement",
+            "subjunctive",
+            "ci_ne_pronouns",
+            "object_pronouns",
+            "reflexive_verbs",
+        ] {
+            assert!(keys.contains(&key), "{key}");
+        }
+        assert!(
+            ITALIAN
+                .pattern_description("articles")
+                .unwrap()
+                .contains("gli")
+        );
+        assert!(!keys.contains(&"ser_estar"), "no Spanish keys");
+        assert_eq!(ITALIAN.system_voice_locales, ["it-IT"]);
+    }
+
+    #[test]
     fn lists_supported_languages_for_the_ui() {
         let json = serde_json::to_value(list()).unwrap();
         assert_eq!(
@@ -539,5 +631,6 @@ mod tests {
         );
         assert_eq!(json[1]["nativeName"], "Español");
         assert_eq!(json[2]["code"], "pt-BR");
+        assert_eq!(json[3]["nativeName"], "Italiano");
     }
 }

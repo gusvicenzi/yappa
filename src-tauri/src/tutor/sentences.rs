@@ -149,7 +149,7 @@ fn force_split_point(s: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::{ENGLISH, PORTUGUESE_BR, SPANISH};
+    use crate::tutor::language::{ENGLISH, ITALIAN, PORTUGUESE_BR, SPANISH};
 
     /// Feed `text` in `chunk`-char pieces and collect all sentences.
     fn split(text: &str, chunk: usize) -> Vec<String> {
@@ -320,6 +320,36 @@ mod tests {
                 "Gosto de frutas, p.ex. manga.",
                 "Obs. é bem doce.",
                 "E você?",
+            ],
+        );
+    }
+
+    fn assert_split_it(text: &str, expected: &[&str]) {
+        for n in [1, 2, 3, 5, 8, 1000] {
+            assert_eq!(
+                split_in(&ITALIAN, text, n),
+                expected,
+                "chunk {n} of {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn italian_elisions_and_abbreviations() {
+        assert_split_it(
+            "Ho visto l'amico. Poi siamo andati all'università. Un po' tardi, no?",
+            &[
+                "Ho visto l'amico.",
+                "Poi siamo andati all'università.",
+                "Un po' tardi, no?",
+            ],
+        );
+        assert_split_it(
+            "Ho parlato con il Sig. Rossi e il Dott. Bianchi. Costa 2,50 euro, p.es. un caffè. Va bene?",
+            &[
+                "Ho parlato con il Sig. Rossi e il Dott. Bianchi.",
+                "Costa 2,50 euro, p.es. un caffè.",
+                "Va bene?",
             ],
         );
     }
