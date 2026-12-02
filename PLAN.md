@@ -140,6 +140,20 @@ Candidates (bindings checked on 2026-12-02):
 
 **Try it:** on MacBook speakers with no headphones, turn on hands-free, let the tutor talk, and say "wait, sorry" halfway through: it stops and answers you. Across ten replies where you stay quiet, it never interrupts itself.
 
+## M8 — Google Cloud voices (first cloud provider)
+
+Goal: native-sounding voices for every language, including Italian, from Google Cloud Text-to-Speech, as an opt-in engine next to Phonon and the system voices. Its free tier (about 1M characters a month for Chirp 3: HD voices) covers daily practice. Only the tutor's reply text leaves the machine, and only for languages where the learner picks this engine. Facts checked on 2026-12-02 (docs.cloud.google.com, REST v1):
+- `POST https://texttospeech.googleapis.com/v1/text:synthesize` with `input.text` (≤ 5,000 bytes), `voice { languageCode, name }`, `audioConfig { audioEncoding, sampleRateHertz, speakingRate }`. `LINEAR16` comes back with a WAV header (base64 `audioContent`); `speakingRate` is 0.25–2.0, so `capabilities().speed = true`.
+- `GET https://texttospeech.googleapis.com/v1/voices?languageCode=es` lists `voices[] { name, languageCodes, ssmlGender, naturalSampleRateHertz }`. Names are `<locale>-<model>-<voice>`, e.g. `pt-BR-Chirp3-HD-Achernar`. Chirp 3: HD covers en-US, es-US, es-ES, pt-BR and it-IT.
+- Auth: an API key restricted to the Text-to-Speech API, sent as the `X-Goog-Api-Key` header (never in the URL).
+
+- [ ] **M8.1** `secrets.rs`: API keys in the OS keychain through `keyring` (v1 API: macOS Keychain, Windows Credential Manager). `get`/`set`/`delete` by provider id, service `dev.yappa.app`. Keys never go to the settings table, files, logs or the UI: commands report only whether a key is stored. Commands `cloud_key_status` and `set_cloud_key(provider, key | null)`.
+- [ ] **M8.2** `tts/google.rs` `GoogleTts`: `languages()` = every pack; `voices(lang)` lists Chirp 3: HD, then Neural2, WaveNet and Standard voices in the pack's preferred locales (`system_voice_locales` order), cached per language; `synthesize` asks for `LINEAR16` at 24 kHz and strips the WAV header with `hound`; speed maps to `speakingRate`. Reads the key from the keychain lazily, so the engine is always listed; without a key it says where to add one. Clear errors for a bad key, a disabled API and quota. Unit tests for parsing and voice ordering; an ignored live test with `YAPPA_GOOGLE_TTS_KEY`.
+- [ ] **M8.3** Settings: Models → "Google Cloud voices" with a key field (saved to the keychain, shown only as "Key saved · Remove"), a short privacy note and a link to the setup steps. Settings → Languages then offers "Google Cloud" per language. Never the default engine.
+- [ ] **M8.4** 🙋 Try it with a real key: one reply per language, compare against Phonon and the system voices, note latency and quality in ARCHITECTURE.md. README gets the setup steps.
+
+**Try it:** add a Google Cloud API key in Settings → Models, pick "Google Cloud" for Italian under Languages, press ▶: a natural Italian voice. Remove the key and the engine says how to add it again.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.
