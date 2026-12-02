@@ -6,6 +6,23 @@ You talk, Yappa transcribes (Whisper), a local LLM (Ollama) replies as a tutor, 
 
 > Status: early development. See [PLAN.md](PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Screenshots
+
+Sample data: a Brazilian learner practicing English, Spanish and Italian.
+
+![A conversation with the tutor, with corrections on the right](docs/screenshots/chat.png)
+
+*Talk (or type) and the tutor answers in 1–3 sentences. Corrections appear beside the chat, and words Whisper wasn't sure about are underlined.*
+
+| | |
+|---|---|
+| ![A finished conversation with its summary](docs/screenshots/summary.png) | ![Progress: practice chart, recurring mistakes, topics and words](docs/screenshots/progress.png) |
+| **Summaries** — each conversation ends with a short recap and next steps. | **Progress** — recurring mistakes move from practicing to improving to mastered. |
+| ![Settings → Languages: level, tutor voice and speech model per language](docs/screenshots/settings.png) | ![Models: downloaded speech models, disk use and Ollama tutor models](docs/screenshots/models.png) |
+| **Settings** — level, voice and speech model for each language. | **Models** — downloaded on demand, with the license shown first. |
+| ![First-run setup: choose languages](docs/screenshots/setup-languages.png) | ![First-run setup: choose models](docs/screenshots/setup-models.png) |
+| **Setup** — pick your languages… | **Setup** — …and a hardware-matched set of models. |
+
 ## Languages
 
 | Language | Code | Tutor voice | Speech recognition | Notes |
@@ -42,6 +59,10 @@ Corrections are explained in the language you practice from B1 up, and in your n
 yarn install
 yarn tauri dev
 ```
+
+### Regenerating the screenshots
+
+`/showcase.html` runs the real UI against fake data (`src/showcase/`), so it needs no Ollama, models or microphone. With `yarn dev` running, open <http://localhost:1420/showcase.html> (add `?screen=wizard` for the first-run setup). The images in `docs/screenshots/` were captured from it at 1280×800, 2× scale.
 
 ## License
 
