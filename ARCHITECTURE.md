@@ -217,6 +217,8 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 
 **Continuing an ended session.** "+ New chat" still ends the open session, so its summary gets written. Ended sessions are not read-only, though: the ended view offers "Continue it", and the next message saved in that session (`text_turn`, or a `voice_turn` that heard speech) calls `sessions::reopen`. That clears `ended_at` and `summary`, so a fresh summary covering the new messages is written the next time it ends. This lets a learner go back to an earlier subject or language.
 
+**Archiving and deleting.** Each sidebar row has Archive and Delete on hover. Archiving sets `archived_at` and ends the session (so it still gets a summary); the sidebar moves it under "Archived (n)" in its language section, and it still counts toward progress. Unarchive clears `archived_at`; continuing an archived chat (`sessions::reopen`) unarchives it too. Delete asks first, then removes the session row: its messages, words, corrections and topic links cascade, while vocabulary and error patterns stay (they describe the learner, not one chat). The analysis worker skips a message whose chat was deleted mid-analysis.
+
 **Voice activity detection (M5.1, `vad/`).** The mic capture can hand a live copy of its mono chunks (device rate) to a *tap* channel. A `yappa-vad` thread per recording owns the detector and exits when the recording stops and the channel closes:
 - `StreamResampler` (`audio/resample.rs`) brings the chunks to 16 kHz with a moving average plus linear interpolation. That is cheap and good enough for speech/silence; Whisper still gets the full-quality rubato resample of the whole clip.
 - Audio is cut into 512-sample (32 ms) frames, and `SpeechModel::probability` scores each one. `SileroVad` runs Silero v6 with ONNX Runtime (`ort`, one thread). Its inputs are the frame with 64 samples of context from the previous frame, the recurrent `state [2,1,128]`, and `sr`.
@@ -278,6 +280,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `list_llm_models` | Ollama `/api/tags` | – |
 | `check_llm` | is the LLM provider reachable? (`LlmStatus`, never fails; drives the banner, M5.6) | – |
 | `start_session(target_lang)` / `end_session` / `list_sessions` / `get_session_messages` | conversation lifecycle; `target_lang` must be a learner language (M6) | – |
+| `archive_session(session_id, archived)` / `delete_session(session_id)` | archive (also ends it) or unarchive a conversation; delete it for good | – |
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
 | `start_recording(session_id, hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
 | `stop_playback` | interrupt TTS | – |
@@ -350,6 +353,12 @@ CREATE INDEX idx_sessions_profile_lang_started ON sessions (profile_id, target_l
 ```
 
 Why a table instead of one profile per language: native language, display name and (later) preferences belong to the person. A level belongs to the person and a language, and so does the list of languages they study. `learner_profile.cefr_level` stays (migrations are append-only) but is no longer read. `learner_profile.target_lang` is reused to mean the active language.
+
+### Migration 0003: archived conversations
+
+```sql
+ALTER TABLE sessions ADD COLUMN archived_at TEXT;  -- NULL = not archived
+```
 
 Indexes:
 - `messages(session_id, seq)` (covered by the UNIQUE constraint)

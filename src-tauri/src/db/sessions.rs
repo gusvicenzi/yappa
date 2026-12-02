@@ -18,6 +18,8 @@ pub struct Session {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub summary: Option<String>,
+    /// Hidden from the sidebar's main list; still counts toward progress.
+    pub archived_at: Option<String>,
 }
 
 /// A row in the sidebar's session list.
@@ -35,6 +37,7 @@ pub struct SessionListItem {
     pub first_user_text: Option<String>,
     /// End-of-session summary (M4.8); `None` until written.
     pub summary: Option<String>,
+    pub archived_at: Option<String>,
 }
 
 pub struct NewSession<'a> {
@@ -89,16 +92,57 @@ pub async fn end(pool: &SqlitePool, id: &str) -> AppResult<Session> {
 
 /// Reopen an ended session so the learner can continue it. Its summary is
 /// cleared, so a fresh one (covering the new messages) is written the next
-/// time it ends. Reopening an open session is a no-op.
+/// time it ends, and an archived session comes back to the main list.
+/// Reopening an open session is a no-op.
 pub async fn reopen(pool: &SqlitePool, id: &str) -> AppResult<Session> {
     sqlx::query(
-        "UPDATE sessions SET ended_at = NULL, summary = NULL \
+        "UPDATE sessions SET ended_at = NULL, summary = NULL, archived_at = NULL \
          WHERE id = ? AND ended_at IS NOT NULL",
     )
     .bind(id)
     .execute(pool)
     .await?;
     get(pool, id).await
+}
+
+/// Archive or unarchive a session. Archiving also ends it (so it gets its
+/// summary); archiving twice keeps the first timestamp.
+pub async fn set_archived(pool: &SqlitePool, id: &str, archived: bool) -> AppResult<Session> {
+    let stamp = now();
+    let res = if archived {
+        sqlx::query(
+            "UPDATE sessions SET archived_at = COALESCE(archived_at, ?), \
+               ended_at = COALESCE(ended_at, ?) WHERE id = ?",
+        )
+        .bind(&stamp)
+        .bind(&stamp)
+        .bind(id)
+        .execute(pool)
+        .await?
+    } else {
+        sqlx::query("UPDATE sessions SET archived_at = NULL WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?
+    };
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("session {id}")));
+    }
+    get(pool, id).await
+}
+
+/// Delete a session for good. Its messages, words, corrections and topic
+/// links go with it (`ON DELETE CASCADE`); vocabulary and error patterns
+/// stay, since they describe the learner rather than one chat.
+pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM sessions WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("session {id}")));
+    }
+    Ok(())
 }
 
 /// Save the end-of-session summary.
@@ -139,7 +183,7 @@ pub async fn list(pool: &SqlitePool, profile_id: &str) -> AppResult<Vec<SessionL
         "SELECT s.id, s.target_lang, s.started_at, s.ended_at, s.llm_model, \
            (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count, \
            (SELECT m.text FROM messages m WHERE m.session_id = s.id AND m.role = 'user' \
-              ORDER BY m.seq LIMIT 1) AS first_user_text, s.summary \
+              ORDER BY m.seq LIMIT 1) AS first_user_text, s.summary, s.archived_at \
          FROM sessions s WHERE s.profile_id = ? ORDER BY s.started_at DESC",
     )
     .bind(profile_id)
@@ -195,6 +239,57 @@ pub(crate) mod tests {
             reopen(&pool, "missing").await.unwrap_err().kind(),
             "not_found"
         );
+    }
+
+    #[tokio::test]
+    async fn archiving_ends_and_hides_until_reopened() {
+        let (pool, s) = setup().await;
+        let archived = set_archived(&pool, &s.id, true).await.unwrap();
+        assert!(archived.archived_at.is_some());
+        assert!(archived.ended_at.is_some(), "archiving ends the session");
+        // Archiving again keeps both timestamps.
+        assert_eq!(set_archived(&pool, &s.id, true).await.unwrap(), archived);
+        assert_eq!(
+            list(&pool, &s.profile_id).await.unwrap()[0].archived_at,
+            archived.archived_at
+        );
+
+        let back = set_archived(&pool, &s.id, false).await.unwrap();
+        assert_eq!(back.archived_at, None);
+        assert_eq!(
+            back.ended_at, archived.ended_at,
+            "unarchiving doesn't reopen"
+        );
+
+        // Continuing an archived chat brings it back too.
+        set_archived(&pool, &s.id, true).await.unwrap();
+        let open = reopen(&pool, &s.id).await.unwrap();
+        assert_eq!((open.ended_at, open.archived_at), (None, None));
+        assert_eq!(
+            set_archived(&pool, "missing", true)
+                .await
+                .unwrap_err()
+                .kind(),
+            "not_found"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_session_and_its_messages() {
+        let (pool, s) = setup().await;
+        let m = messages::append(&pool, NewMessage::text(&s.id, Role::User, "hi"))
+            .await
+            .unwrap();
+        delete(&pool, &s.id).await.unwrap();
+        assert_eq!(get(&pool, &s.id).await.unwrap_err().kind(), "not_found");
+        assert!(messages::list(&pool, &s.id).await.unwrap().is_empty());
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE id = ?")
+            .bind(&m.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(delete(&pool, &s.id).await.unwrap_err().kind(), "not_found");
     }
 
     #[tokio::test]

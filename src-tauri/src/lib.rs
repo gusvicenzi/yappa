@@ -124,6 +124,8 @@ pub fn run() {
             commands::profile::add_learner_language,
             commands::sessions::start_session,
             commands::sessions::end_session,
+            commands::sessions::archive_session,
+            commands::sessions::delete_session,
             commands::sessions::list_sessions,
             commands::sessions::get_session_messages,
             commands::sessions::get_session_words,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { LearnerLanguage, SessionListItem } from "../lib/ipc";
 import type { LanguageView } from "../lib/languages";
 import { Flag } from "./flags/Flag";
@@ -16,6 +16,10 @@ interface Props {
   sessions: SessionListItem[];
   activeId: string | null;
   onSelect: (id: string) => void;
+  /** Archive (`true`) or bring back (`false`) a conversation. */
+  onArchive: (id: string, archived: boolean) => void;
+  /** Delete a conversation for good (the row asks first). */
+  onDelete: (id: string) => void;
   /** Start a conversation in `lang` (the section's "+"). */
   onNew: (lang: string) => void;
   /** Make `lang` the active language (click on a section header). */
@@ -58,6 +62,8 @@ export function Sidebar({
   sessions,
   activeId,
   onSelect,
+  onArchive,
+  onDelete,
   onNew,
   onActivate,
   onAddLanguage,
@@ -67,6 +73,8 @@ export function Sidebar({
   busy,
 }: Props) {
   const [isSectionOpen, toggle, reveal] = useOpenSections(activeLang);
+  /** Languages whose archived conversations are showing. */
+  const [showArchived, setShowArchived] = useState<Record<string, boolean>>({});
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -86,7 +94,9 @@ export function Sidebar({
           const code = lang.targetLang;
           const isActive = code === activeLang;
           const isOpen = isSectionOpen(code);
-          const items = sessions.filter((s) => s.targetLang === code);
+          const inLang = sessions.filter((s) => s.targetLang === code);
+          const items = inLang.filter((s) => !s.archivedAt);
+          const archived = inLang.filter((s) => s.archivedAt);
           return (
             <section key={code} aria-label={lang.view.name}>
               <div
@@ -149,25 +159,40 @@ export function Sidebar({
                     <li className="px-2 py-1.5 text-xs text-slate-500">No conversations yet.</li>
                   )}
                   {items.map((s) => (
-                    <li key={s.id}>
+                    <SessionRow
+                      key={s.id}
+                      session={s}
+                      selected={s.id === activeId && !page}
+                      busy={busy}
+                      onSelect={onSelect}
+                      onArchive={onArchive}
+                      onDelete={onDelete}
+                    />
+                  ))}
+                  {archived.length > 0 && (
+                    <li>
                       <button
                         type="button"
-                        onClick={() => onSelect(s.id)}
-                        className={`w-full rounded-md px-2 py-1.5 text-left text-sm ${
-                          s.id === activeId && !page
-                            ? "bg-indigo-100/70 text-indigo-900"
-                            : "hover:bg-slate-100"
-                        }`}
+                        onClick={() => setShowArchived((a) => ({ ...a, [code]: !a[code] }))}
+                        aria-expanded={!!showArchived[code]}
+                        className="w-full rounded-md px-2 py-1 text-left text-xs text-slate-500 hover:bg-slate-100"
                       >
-                        <span className="line-clamp-1 font-medium">
-                          {s.firstUserText ?? "New conversation"}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          {formatDate(s.startedAt)} · {s.messageCount} msgs
-                        </span>
+                        {showArchived[code] ? "Hide archived" : `Archived (${archived.length})`}
                       </button>
                     </li>
-                  ))}
+                  )}
+                  {showArchived[code] &&
+                    archived.map((s) => (
+                      <SessionRow
+                        key={s.id}
+                        session={s}
+                        selected={s.id === activeId && !page}
+                        busy={busy}
+                        onSelect={onSelect}
+                        onArchive={onArchive}
+                        onDelete={onDelete}
+                      />
+                    ))}
                 </ul>
               )}
             </section>
@@ -200,6 +225,160 @@ export function Sidebar({
         ))}
       </div>
     </aside>
+  );
+}
+
+/** One conversation, with Archive and Delete shown on hover. */
+function SessionRow({
+  session: s,
+  selected,
+  busy,
+  onSelect,
+  onArchive,
+  onDelete,
+}: {
+  session: SessionListItem;
+  selected: boolean;
+  busy: boolean;
+  onSelect: (id: string) => void;
+  onArchive: (id: string, archived: boolean) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const title = s.firstUserText ?? "New conversation";
+
+  if (confirming) {
+    return (
+      <li className="space-y-1.5 rounded-md bg-red-50 px-2 py-1.5 text-sm">
+        <p className="text-red-900">
+          Delete this conversation and its corrections? This can't be undone.
+        </p>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setConfirming(false);
+              onDelete(s.id);
+            }}
+            className="rounded bg-red-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-red-700"
+          >
+            Delete
+          </button>
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setConfirming(false)}
+            className="rounded px-2 py-0.5 text-xs text-slate-700 hover:bg-white"
+          >
+            Cancel
+          </button>
+        </div>
+      </li>
+    );
+  }
+
+  const archived = !!s.archivedAt;
+  return (
+    <li
+      className={`group relative rounded-md ${
+        selected ? "bg-indigo-100/70 text-indigo-900" : "hover:bg-slate-100"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onSelect(s.id)}
+        className={`w-full px-2 py-1.5 text-left text-sm ${archived ? "text-slate-500" : ""}`}
+      >
+        <span className="line-clamp-1 pr-12 font-medium">{title}</span>
+        <span className="text-xs text-slate-500">
+          {formatDate(s.startedAt)} · {s.messageCount} msgs
+        </span>
+      </button>
+      <div className="absolute top-1 right-1 hidden gap-0.5 group-focus-within:flex group-hover:flex">
+        <IconButton
+          label={archived ? `Unarchive "${title}"` : `Archive "${title}"`}
+          disabled={busy}
+          onClick={() => onArchive(s.id, !archived)}
+        >
+          {archived ? <UnarchiveIcon /> : <ArchiveIcon />}
+        </IconButton>
+        <IconButton
+          label={`Delete "${title}"`}
+          disabled={busy}
+          danger
+          onClick={() => setConfirming(true)}
+        >
+          <TrashIcon />
+        </IconButton>
+      </div>
+    </li>
+  );
+}
+
+function IconButton({
+  label,
+  disabled,
+  danger,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  danger?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`rounded p-1 text-slate-500 hover:bg-white disabled:opacity-40 ${
+        danger ? "hover:text-red-600" : "hover:text-indigo-700"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+const iconProps = {
+  width: 14,
+  height: 14,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 2,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+};
+
+function ArchiveIcon() {
+  return (
+    <svg {...iconProps}>
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+    </svg>
+  );
+}
+
+function UnarchiveIcon() {
+  return (
+    <svg {...iconProps}>
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M12 18v-6M9.5 14.5 12 12l2.5 2.5" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" />
+    </svg>
   );
 }
 

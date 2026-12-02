@@ -38,6 +38,27 @@ pub async fn end_session(state: State<'_, AppState>, session_id: String) -> AppR
     Ok(session)
 }
 
+/// Archive (or unarchive) a conversation. Archiving ends it, so its
+/// summary is written in the background like any ended session.
+#[tauri::command]
+pub async fn archive_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    archived: bool,
+) -> AppResult<Session> {
+    let session = sessions::set_archived(&state.db, &session_id, archived).await?;
+    if archived {
+        state.analysis.nudge();
+    }
+    Ok(session)
+}
+
+/// Delete a conversation and everything in it. The UI asks first.
+#[tauri::command]
+pub async fn delete_session(state: State<'_, AppState>, session_id: String) -> AppResult<()> {
+    sessions::delete(&state.db, &session_id).await
+}
+
 #[tauri::command]
 pub async fn list_sessions(state: State<'_, AppState>) -> AppResult<Vec<SessionListItem>> {
     let profile = profiles::ensure_default(&state.db).await?;

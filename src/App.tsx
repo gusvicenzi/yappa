@@ -163,8 +163,31 @@ function App() {
       startedAt: item.startedAt,
       endedAt: item.endedAt,
       summary: null,
+      archivedAt: item.archivedAt,
     });
     setActiveModel(item.llmModel);
+  }
+
+  async function archiveSession(id: string, archived: boolean) {
+    try {
+      await api.archiveSession(id, archived);
+      // An archived chat leaves the list, so don't keep it open.
+      if (archived && active?.id === id) setActive(null);
+      refreshSessions();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }
+
+  async function deleteSession(id: string) {
+    try {
+      // Close it first: leaving the chat stops its mic and voice.
+      if (active?.id === id) setActive(null);
+      await api.deleteSession(id);
+      refreshSessions();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   return (
@@ -175,6 +198,8 @@ function App() {
         sessions={sessions}
         activeId={active?.id ?? null}
         onSelect={selectSession}
+        onArchive={(id, archived) => void archiveSession(id, archived)}
+        onDelete={(id) => void deleteSession(id)}
         onNew={(lang) => void newConversation(lang)}
         onActivate={activateOrToast}
         onAddLanguage={() => setAddingLanguage(true)}

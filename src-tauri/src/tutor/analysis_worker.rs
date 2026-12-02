@@ -137,11 +137,19 @@ pub async fn process_pending(
             Ok(()) => AnalysisStatus::Done,
             Err(e) => {
                 tracing::warn!(message_id = %id, error = %e, "analysis failed");
-                messages::set_analysis_status(db, &id, AnalysisStatus::Failed).await?;
+                match messages::set_analysis_status(db, &id, AnalysisStatus::Failed).await {
+                    // The learner deleted the chat while it was analyzed.
+                    Err(e) if e.kind() == "not_found" => continue,
+                    other => other?,
+                }
                 AnalysisStatus::Failed
             }
         };
-        let session_id = repo::load_input(db, &id).await?.session_id;
+        let session_id = match repo::load_input(db, &id).await {
+            Ok(input) => input.session_id,
+            Err(e) if e.kind() == "not_found" => continue,
+            Err(e) => return Err(e),
+        };
         on_ready(AnalysisReady {
             message_id: id,
             session_id,

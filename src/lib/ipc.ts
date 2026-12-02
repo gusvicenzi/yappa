@@ -183,6 +183,8 @@ export interface Session {
   startedAt: string;
   endedAt: string | null;
   summary: string | null;
+  /** Hidden from the sidebar's main list; still counts toward progress. */
+  archivedAt: string | null;
 }
 
 export interface SessionListItem {
@@ -196,6 +198,7 @@ export interface SessionListItem {
   firstUserText: string | null;
   /** End-of-session summary; null until the background worker writes it. */
   summary: string | null;
+  archivedAt: string | null;
 }
 
 export type Role = "user" | "tutor" | "system";
@@ -398,6 +401,11 @@ export const api = {
   /** `targetLang` must be one of the learner's languages. */
   startSession: (targetLang: string) => invoke<Session>("start_session", { targetLang }),
   endSession: (sessionId: string) => invoke<Session>("end_session", { sessionId }),
+  /** Archiving also ends the session; continuing it later unarchives it. */
+  archiveSession: (sessionId: string, archived: boolean) =>
+    invoke<Session>("archive_session", { sessionId, archived }),
+  /** Deletes the conversation and its messages and corrections for good. */
+  deleteSession: (sessionId: string) => invoke<void>("delete_session", { sessionId }),
   listSessions: () => invoke<SessionListItem[]>("list_sessions"),
   getSessionMessages: (sessionId: string) =>
     invoke<Message[]>("get_session_messages", { sessionId }),
