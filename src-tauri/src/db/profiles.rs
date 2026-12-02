@@ -172,6 +172,90 @@ pub async fn update(
     get(pool, id).await
 }
 
+/// The first-run wizard's answers (M6.12): the native language and the
+/// languages to practice, each with a level. In one transaction:
+/// - sets `native_lang`;
+/// - adds each chosen language, or updates its level if it is already there;
+/// - removes a language the learner didn't choose, but only if it has no
+///   conversations (a fresh install's seeded English row goes; a language
+///   with chats is never deleted from here);
+/// - makes the first choice the active language.
+///
+/// The caller checks that each code is a supported language.
+pub async fn set_up_languages(
+    pool: &SqlitePool,
+    id: &str,
+    native_lang: &str,
+    choices: &[(String, String)],
+) -> AppResult<Profile> {
+    let Some((first, _)) = choices.first() else {
+        return Err(AppError::Invalid("choose at least one language".into()));
+    };
+    for (i, (lang, level)) in choices.iter().enumerate() {
+        learner_languages::validate_lang(lang)?;
+        learner_languages::validate_cefr(level)?;
+        if choices[..i].iter().any(|(l, _)| l == lang) {
+            return Err(AppError::Invalid(format!("'{lang}' was chosen twice")));
+        }
+    }
+    let native_lang = native_lang.trim();
+    if native_lang.is_empty() || native_lang.len() > 16 {
+        return Err(AppError::Invalid(
+            "native language must be a language code".into(),
+        ));
+    }
+
+    // Rust note: `pool.begin()` opens a transaction; if we return early with
+    // `?`, dropping `tx` rolls everything back, like a try/finally that
+    // calls ROLLBACK.
+    let mut tx = pool.begin().await?;
+    let res =
+        sqlx::query("UPDATE learner_profile SET native_lang = ?, target_lang = ? WHERE id = ?")
+            .bind(native_lang)
+            .bind(first)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("profile {id}")));
+    }
+    for (lang, level) in choices {
+        sqlx::query(
+            "INSERT INTO learner_languages (profile_id, target_lang, cefr_level, added_at) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT (profile_id, target_lang) DO UPDATE SET cefr_level = excluded.cefr_level",
+        )
+        .bind(id)
+        .bind(lang)
+        .bind(level)
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+    }
+    let existing: Vec<String> =
+        sqlx::query_scalar("SELECT target_lang FROM learner_languages WHERE profile_id = ?")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for lang in existing {
+        if choices.iter().any(|(l, _)| *l == lang) {
+            continue;
+        }
+        sqlx::query(
+            "DELETE FROM learner_languages WHERE profile_id = ? AND target_lang = ? \
+             AND NOT EXISTS (SELECT 1 FROM sessions WHERE profile_id = ? AND target_lang = ?)",
+        )
+        .bind(id)
+        .bind(&lang)
+        .bind(id)
+        .bind(&lang)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    get(pool, id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +410,88 @@ mod tests {
             (it.target_lang.as_str(), it.cefr_level.as_str()),
             ("it", "B1")
         );
+    }
+
+    fn choices(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(l, c)| (l.to_string(), c.to_string()))
+            .collect()
+    }
+
+    async fn langs(pool: &SqlitePool, id: &str) -> Vec<(String, String)> {
+        learner_languages::list(pool, id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| (l.target_lang, l.cefr_level))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn set_up_replaces_the_seeded_english_row() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let p = ensure_default(&pool).await.unwrap();
+        let p = set_up_languages(&pool, &p.id, "pt", &choices(&[("es", "A2"), ("it", "A1")]))
+            .await
+            .unwrap();
+        assert_eq!(p.native_lang, "pt");
+        assert_eq!(p.target_lang, "es", "the first choice is active");
+        assert_eq!(p.cefr_level, "A2");
+        let mut got = langs(&pool, &p.id).await;
+        got.sort();
+        assert_eq!(got, choices(&[("es", "A2"), ("it", "A1")]));
+    }
+
+    #[tokio::test]
+    async fn set_up_keeps_languages_with_conversations_and_updates_levels() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let p = ensure_default(&pool).await.unwrap();
+        crate::db::sessions::create(
+            &pool,
+            crate::db::sessions::NewSession {
+                profile_id: &p.id,
+                target_lang: "en",
+                llm_provider: "stub",
+                llm_model: "m",
+            },
+        )
+        .await
+        .unwrap();
+        learner_languages::add(&pool, &p.id, "it", "B1")
+            .await
+            .unwrap();
+
+        let p = set_up_languages(&pool, &p.id, "und", &choices(&[("es", "B1"), ("it", "C1")]))
+            .await
+            .unwrap();
+        let mut got = langs(&pool, &p.id).await;
+        got.sort();
+        // English has a chat, so it stays; Italian's level is updated.
+        assert_eq!(got, choices(&[("en", "B1"), ("es", "B1"), ("it", "C1")]));
+    }
+
+    #[tokio::test]
+    async fn set_up_validates_before_changing_anything() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let p = ensure_default(&pool).await.unwrap();
+        for bad in [
+            choices(&[]),
+            choices(&[("es", "Z9")]),
+            choices(&[("es", "A1"), ("es", "B1")]),
+        ] {
+            let err = set_up_languages(&pool, &p.id, "pt", &bad)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), "invalid", "{bad:?}");
+        }
+        assert_eq!(
+            set_up_languages(&pool, "nope", "pt", &choices(&[("es", "A1")]))
+                .await
+                .unwrap_err()
+                .kind(),
+            "not_found"
+        );
+        assert_eq!(langs(&pool, &p.id).await, choices(&[("en", "B1")]));
+        assert_eq!(get(&pool, &p.id).await.unwrap().native_lang, p.native_lang);
     }
 }

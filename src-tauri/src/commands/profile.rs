@@ -61,3 +61,31 @@ pub async fn add_learner_language(
     let profile = profiles::ensure_default(&state.db).await?;
     learner_languages::add(&state.db, &profile.id, &target_lang, &cefr_level).await
 }
+
+/// One language picked in the first-run wizard.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageChoice {
+    target_lang: String,
+    cefr_level: String,
+}
+
+/// Save the first-run wizard's language step (M6.12): the native language and
+/// the languages to practice, the first one active. Logic:
+/// `profiles::set_up_languages`.
+#[tauri::command]
+pub async fn set_up_languages(
+    state: State<'_, AppState>,
+    native_lang: String,
+    languages: Vec<LanguageChoice>,
+) -> AppResult<Profile> {
+    for choice in &languages {
+        language::require(&choice.target_lang)?;
+    }
+    let choices: Vec<(String, String)> = languages
+        .into_iter()
+        .map(|c| (c.target_lang, c.cefr_level))
+        .collect();
+    let profile = profiles::ensure_default(&state.db).await?;
+    profiles::set_up_languages(&state.db, &profile.id, &native_lang, &choices).await
+}

@@ -28,7 +28,7 @@ pub(crate) fn validate_cefr(cefr_level: &str) -> AppResult<()> {
     }
 }
 
-fn validate_lang(lang: &str) -> AppResult<()> {
+pub(crate) fn validate_lang(lang: &str) -> AppResult<()> {
     if lang.is_empty() || lang.len() > 16 || lang.trim() != lang {
         return Err(AppError::Invalid(format!(
             "'{lang}' is not a language code"

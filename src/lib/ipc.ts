@@ -46,6 +46,12 @@ export interface LearnerLanguage {
   lastUsedAt: string | null;
 }
 
+/** Rust `commands::profile::LanguageChoice`: one language picked in the wizard. */
+export interface LanguageChoice {
+  targetLang: string;
+  cefrLevel: CefrLevel;
+}
+
 /** Rust `tutor::language::LanguageInfo`: a target language Yappa supports. */
 export interface SupportedLanguage {
   /** BCP-47 code, the `targetLang` everywhere else ("en", "pt-BR"). */
@@ -421,6 +427,12 @@ export const api = {
   /** Start learning a supported language. Doesn't make it active. */
   addLearnerLanguage: (targetLang: string, cefrLevel: CefrLevel) =>
     invoke<LearnerLanguage>("add_learner_language", { targetLang, cefrLevel }),
+  /**
+   * First-run wizard: set the native language and the languages to practice
+   * (the first becomes active). Unchosen languages without chats are removed.
+   */
+  setUpLanguages: (nativeLang: string, languages: LanguageChoice[]) =>
+    invoke<Profile>("set_up_languages", { nativeLang, languages }),
   updateLearnerLanguage: (targetLang: string, cefrLevel: CefrLevel) =>
     invoke<LearnerLanguage>("update_learner_language", { targetLang, cefrLevel }),
 

@@ -255,8 +255,21 @@ function App() {
       </main>
 
       {/* First run. Installs from before M5.4 already have a model: no wizard. */}
-      {settings && !settings.setup.completed && !settings.llm.model ? (
-        <SetupWizard settings={settings} onDone={setSettings} />
+      {settings && profile && !settings.setup.completed && !settings.llm.model ? (
+        <SetupWizard
+          settings={settings}
+          profile={profile}
+          supported={supported}
+          onDone={(s, p) => {
+            setSettings(s);
+            if (!p) return;
+            setProfile(p);
+            api
+              .listLearnerLanguages()
+              .then(setLearnerLangs)
+              .catch((e: unknown) => toast.error(errorMessage(e)));
+          }}
+        />
       ) : null}
 
       {addingLanguage && (
