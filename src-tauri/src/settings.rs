@@ -15,6 +15,7 @@ use crate::engines::EngineIds;
 use crate::error::AppResult;
 use crate::hardware::PresetId;
 use crate::tutor::patterns::PatternRule;
+use crate::tutor::prompt::ExplanationLanguage;
 use crate::vad::VadSettings;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -31,6 +32,15 @@ pub struct Settings {
     /// First-run wizard (M5.4).
     pub setup: SetupSettings,
     pub audio: AudioSettings,
+    /// Correction analysis and summaries (M6.8).
+    pub analysis: AnalysisSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnalysisSettings {
+    /// Language of correction explanations and session summaries.
+    pub explanation_language: ExplanationLanguage,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -149,6 +159,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "vad" => serde_json::from_str(&json).map(|v| s.vad = v),
             "setup" => serde_json::from_str(&json).map(|v| s.setup = v),
             "audio" => serde_json::from_str(&json).map(|v| s.audio = v),
+            "analysis" => serde_json::from_str(&json).map(|v| s.analysis = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -198,6 +209,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("vad", serde_json::to_string(&s.vad)?),
         ("setup", serde_json::to_string(&s.setup)?),
         ("audio", serde_json::to_string(&s.audio)?),
+        ("analysis", serde_json::to_string(&s.analysis)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;
@@ -240,6 +252,7 @@ mod tests {
             .model_by_lang
             .insert("es".into(), "whisper-small".into());
         s.tts.engine_by_lang.insert("es".into(), "system".into());
+        s.analysis.explanation_language = ExplanationLanguage::Native;
         s.tts.voice_by_lang.insert("es".into(), "Paulina".into());
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate

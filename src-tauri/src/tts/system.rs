@@ -328,15 +328,7 @@ impl TtsEngine for SystemTts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::ENGLISH;
-
-    const SPANISH: LanguagePack = LanguagePack {
-        code: "es",
-        name: "Spanish",
-        whisper_lang: "es",
-        system_voice_locales: &["es-MX", "es-US", "es-ES"],
-        ..ENGLISH
-    };
+    use crate::tutor::language::{ENGLISH, SPANISH};
 
     const SAY_OUTPUT: &str = "\
 Albert              en_US    # Hello! My name is Albert.

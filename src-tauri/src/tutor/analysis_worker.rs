@@ -98,16 +98,17 @@ pub async fn analyze_message(
         words.iter().map(|w| (w.word.as_str(), w.confidence as f32)),
     );
 
+    let settings = settings::load(db).await?;
     let req = analysis::analysis_request(
         &profile,
         &input.llm_model,
         &known,
         input.tutor_context.as_deref(),
         &learner,
+        settings.analysis.explanation_language,
     )?;
     let result = analysis::analyze(llm, req, &learner).await?;
-    let rule = settings::load(db).await?.patterns;
-    repo::save(db, message_id, &result, &rule).await?;
+    repo::save(db, message_id, &result, &settings.patterns).await?;
     tracing::debug!(
         message_id,
         corrections = result.corrections.len(),

@@ -172,8 +172,65 @@ pub const ENGLISH: LanguagePack = LanguagePack {
     system_voice_locales: &["en-US", "en-GB"],
 };
 
+pub const SPANISH: LanguagePack = LanguagePack {
+    code: "es",
+    whisper_lang: "es",
+    name: "Spanish",
+    prompt_name: "Spanish",
+    native_name: "Español",
+    flag: "es",
+    abbreviations: &[
+        "sr", "sra", "srta", "dr", "dra", "ud", "uds", "etc", "pág", "núm", "aprox", "av", "p.ej",
+        "ee.uu",
+    ],
+    voice_sample: "¡Hola! Vamos a practicar español juntos. ¿De qué te gustaría hablar hoy?",
+    tutor_notes: "Use neutral Latin American Spanish: tú with the learner, and ustedes, never vosotros.",
+    own_patterns: &[
+        ("ser_estar", "Ser vs estar (soy de México, estoy cansado)"),
+        ("por_para", "Por vs para (gracias por, es para ti)"),
+        (
+            "preterite_imperfect",
+            "Preterite vs imperfect (fui ayer, iba cada día)",
+        ),
+        (
+            "subjunctive",
+            "Subjunctive after wishes, doubt and quiero que (quiero que vengas)",
+        ),
+        (
+            "gender_agreement",
+            "Gender agreement of articles and adjectives (la casa blanca)",
+        ),
+        (
+            "number_agreement",
+            "Singular and plural agreement (mis amigos, los libros rojos)",
+        ),
+        ("personal_a", "Personal a before people (veo a María)"),
+        (
+            "gustar_verbs",
+            "Gustar-type verbs (me gustan los perros, le encanta)",
+        ),
+        ("reflexive_verbs", "Reflexive verbs (me levanto, se llama)"),
+        (
+            "object_pronouns",
+            "Object pronouns and their place (lo veo, se lo di, dímelo)",
+        ),
+        ("articles", "Articles el / la / los / las / un / una"),
+        (
+            "verb_conjugation",
+            "Verb endings for the subject and tense (tú hablas, ellos comieron)",
+        ),
+    ],
+    analysis_example: r#"Example. Learner: "El sábado pasado yo voy a la playa con mi amigos y la agua estaba muy fría."
+{"corrections":[{"kind":"grammar","original":"yo voy","suggestion":"fui","explanation":"'El sábado pasado' es una acción terminada en el pasado, así que usa el pretérito: 'fui'.","severity":2,"pattern_key":"verb_tense","pattern_description":"Choosing the right tense for the time"},{"kind":"grammar","original":"mi amigos","suggestion":"mis amigos","explanation":"'Amigos' es plural, así que el posesivo también va en plural: 'mis'.","severity":2,"pattern_key":"number_agreement","pattern_description":"Singular and plural agreement"},{"kind":"grammar","original":"la agua","suggestion":"el agua","explanation":"'Agua' es femenina, pero empieza con 'a' tónica, así que se dice 'el agua'.","severity":1,"pattern_key":"articles","pattern_description":"Articles"}],"topics":[{"name":"viaje a la playa","category":"travel"}],"vocabulary":[{"word":"sábado","lemma":"sábado","misused":false},{"word":"voy","lemma":"ir","misused":true},{"word":"playa","lemma":"playa","misused":false},{"word":"amigos","lemma":"amigo","misused":false},{"word":"agua","lemma":"agua","misused":false},{"word":"fría","lemma":"frío","misused":false}]}"#,
+    preferred_tts: "system",
+    // Latin American voices first (the tutor's variety), Spain last.
+    system_voice_locales: &[
+        "es-MX", "es-US", "es-419", "es-AR", "es-CO", "es-CL", "es-ES",
+    ],
+};
+
 /// Target languages Yappa supports today.
-pub const SUPPORTED: &[LanguagePack] = &[ENGLISH];
+pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH];
 
 pub fn pack(code: &str) -> Option<LanguagePack> {
     SUPPORTED.iter().copied().find(|p| p.code == code)
@@ -351,6 +408,33 @@ mod tests {
     }
 
     #[test]
+    fn spanish_has_its_own_keys_and_wording() {
+        assert_eq!(pack("es"), Some(SPANISH));
+        let keys: Vec<_> = SPANISH.patterns().map(|(k, _)| k).collect();
+        for key in [
+            "ser_estar",
+            "por_para",
+            "preterite_imperfect",
+            "subjunctive",
+            "gender_agreement",
+            "personal_a",
+            "gustar_verbs",
+            "reflexive_verbs",
+            "object_pronouns",
+        ] {
+            assert!(keys.contains(&key), "{key}");
+        }
+        assert_eq!(
+            SPANISH.pattern_description("articles"),
+            Some("Articles el / la / los / las / un / una")
+        );
+        assert!(!keys.contains(&"third_person_s"), "no English keys");
+        assert!(SPANISH.tutor_notes.contains("vosotros"));
+        assert_eq!(SPANISH.preferred_tts, "system");
+        assert!(SPANISH.system_voice_locales[0].starts_with("es-"));
+    }
+
+    #[test]
     fn lists_supported_languages_for_the_ui() {
         let json = serde_json::to_value(list()).unwrap();
         assert_eq!(
@@ -362,5 +446,6 @@ mod tests {
                 "flag": "gb",
             })
         );
+        assert_eq!(json[1]["nativeName"], "Español");
     }
 }

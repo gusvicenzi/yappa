@@ -149,11 +149,15 @@ fn force_split_point(s: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::ENGLISH;
+    use crate::tutor::language::{ENGLISH, SPANISH};
 
     /// Feed `text` in `chunk`-char pieces and collect all sentences.
     fn split(text: &str, chunk: usize) -> Vec<String> {
-        let mut sp = SentenceSplitter::new(&ENGLISH);
+        split_in(&ENGLISH, text, chunk)
+    }
+
+    fn split_in(lang: &LanguagePack, text: &str, chunk: usize) -> Vec<String> {
+        let mut sp = SentenceSplitter::new(lang);
         let chars: Vec<char> = text.chars().collect();
         let mut out = Vec::new();
         for piece in chars.chunks(chunk) {
@@ -246,6 +250,48 @@ mod tests {
         assert!(parts.len() >= 2, "{parts:?}");
         assert!(parts.iter().all(|p| p.chars().count() <= MAX_CHARS + 10));
         assert_eq!(parts.join(" "), long.trim());
+    }
+
+    fn assert_split_es(text: &str, expected: &[&str]) {
+        for n in [1, 2, 3, 5, 8, 1000] {
+            assert_eq!(
+                split_in(&SPANISH, text, n),
+                expected,
+                "chunk {n} of {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spanish_inverted_marks_start_a_new_sentence() {
+        assert_split_es(
+            "¡Qué bien! ¿Fuiste con tu familia? Me encanta la playa.",
+            &[
+                "¡Qué bien!",
+                "¿Fuiste con tu familia?",
+                "Me encanta la playa.",
+            ],
+        );
+        assert_split_es(
+            "Claro. ¿Y tú? ¡Cuéntame más!",
+            &["Claro.", "¿Y tú?", "¡Cuéntame más!"],
+        );
+    }
+
+    #[test]
+    fn spanish_abbreviations_and_decimal_commas() {
+        assert_split_es(
+            "Hablé con la Sra. López y el Dr. Pérez. Ud. tiene razón, cuesta 3,5 euros. ¿Te parece caro?",
+            &[
+                "Hablé con la Sra. López y el Dr. Pérez.",
+                "Ud. tiene razón, cuesta 3,5 euros.",
+                "¿Te parece caro?",
+            ],
+        );
+        assert_split_es(
+            "Hay frutas, p.ej. mangos. Son ricas.",
+            &["Hay frutas, p.ej. mangos.", "Son ricas."],
+        );
     }
 
     #[test]

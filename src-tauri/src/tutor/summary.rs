@@ -31,6 +31,10 @@ pub async fn summarize_session(
     let session = sessions::get(db, session_id).await?;
     // The session's language and its level (not the active language's).
     let profile = profiles::for_language(db, &session.profile_id, &session.target_lang).await?;
+    let explain = crate::settings::load(db)
+        .await?
+        .analysis
+        .explanation_language;
 
     let history = messages::list(db, session_id).await?;
     let start = history.len().saturating_sub(MAX_TRANSCRIPT_MESSAGES);
@@ -66,7 +70,7 @@ pub async fn summarize_session(
         messages: vec![
             ChatMessage {
                 role: ChatRole::System,
-                content: prompt::session_summary_prompt(&profile)?,
+                content: prompt::session_summary_prompt(&profile, explain)?,
             },
             ChatMessage {
                 role: ChatRole::User,

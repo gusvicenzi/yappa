@@ -104,15 +104,7 @@ mod tests {
     use super::*;
     use crate::tts::ollama::OllamaTts;
     use crate::tts::stub::StubTts;
-    use crate::tutor::language::ENGLISH;
-
-    const SPANISH: LanguagePack = LanguagePack {
-        code: "es",
-        name: "Spanish",
-        whisper_lang: "es",
-        preferred_tts: "system",
-        ..ENGLISH
-    };
+    use crate::tutor::language::{ENGLISH, SPANISH};
 
     fn router(by_lang: &[(&str, &str)]) -> TtsRouter {
         let ollama = OllamaTts::new("http://127.0.0.1:11434", "phonon").unwrap();

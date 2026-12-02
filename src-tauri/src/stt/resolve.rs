@@ -95,14 +95,7 @@ pub fn resolve_model(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::ENGLISH;
-
-    /// A non-English pack for tests until Spanish ships (M6.8).
-    const SPANISH: LanguagePack = LanguagePack {
-        code: "es",
-        whisper_lang: "es",
-        ..ENGLISH
-    };
+    use crate::tutor::language::{ENGLISH, SPANISH};
 
     fn installed(ids: &[&str]) -> HashSet<String> {
         ids.iter().map(|s| s.to_string()).collect()

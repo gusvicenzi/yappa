@@ -5,6 +5,7 @@ import {
   errorMessage,
   type AppInfo,
   type CefrLevel,
+  type ExplanationLanguage,
   type ModelInfo,
   type Profile,
   type Settings,
@@ -102,6 +103,17 @@ export function SettingsDialog({
     setSaveError(null);
     try {
       onSettingsChange(await api.updateSettings({ ...settings, audio }));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
+  async function saveExplanationLanguage(explanationLanguage: ExplanationLanguage) {
+    setSaveError(null);
+    try {
+      onSettingsChange(
+        await api.updateSettings({ ...settings, analysis: { explanationLanguage } }),
+      );
     } catch (e) {
       setSaveError(errorMessage(e));
     }
@@ -283,6 +295,27 @@ export function SettingsDialog({
               ))}
             </select>
           </div>
+        </section>
+
+        <section className="space-y-2">
+          <label htmlFor="explain" className="text-sm font-medium">
+            Explain corrections in
+          </label>
+          <select
+            id="explain"
+            value={settings.analysis.explanationLanguage}
+            onChange={(e) => void saveExplanationLanguage(e.target.value as ExplanationLanguage)}
+            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+          >
+            <option value="auto">Automatic: my language at A1–A2, then the one I practice</option>
+            <option value="native">My native language</option>
+            <option value="target">The language I&apos;m practicing</option>
+          </select>
+          <p className="text-xs text-slate-500">
+            Also used for the summary at the end of a conversation.
+            {profile.nativeLang === "und" &&
+              " Pick your native language above, or explanations stay in the language you practice."}
+          </p>
         </section>
 
         {saveError && <p className="text-sm text-red-700">{saveError}</p>}

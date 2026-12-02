@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::db::profiles::Profile;
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
-use crate::tutor::prompt;
+use crate::tutor::prompt::{self, ExplanationLanguage};
 
 pub const MAX_CORRECTIONS: usize = 8;
 pub const MAX_TOPICS: usize = 3;
@@ -447,8 +447,9 @@ pub fn analysis_request(
     learner_patterns: &[KnownPattern],
     tutor_context: Option<&str>,
     learner: &LearnerText,
+    explain: ExplanationLanguage,
 ) -> AppResult<ChatRequest> {
-    let system = prompt::analysis_system_prompt(profile, learner_patterns)?;
+    let system = prompt::analysis_system_prompt(profile, learner_patterns, explain)?;
     let mut user = String::new();
     if let Some(tutor) = tutor_context.map(str::trim).filter(|t| !t.is_empty()) {
         user.push_str(&format!(
@@ -863,6 +864,7 @@ mod tests {
             &[],
             Some(" What did you do? "),
             &LearnerText::typed(" I goed home. "),
+            ExplanationLanguage::Auto,
         )
         .unwrap();
         assert_eq!(req.model, "m");
@@ -880,6 +882,7 @@ mod tests {
             &[],
             Some("  "),
             &LearnerText::typed("Hi"),
+            ExplanationLanguage::Auto,
         )
         .unwrap();
         assert_eq!(req.messages[1].content, "Learner: \"Hi\"");
@@ -1021,6 +1024,7 @@ mod tests {
                 &known,
                 Some(tutor),
                 &LearnerText::typed(text),
+                ExplanationLanguage::Auto,
             )
             .unwrap();
             let a = analyze(&p, req, &LearnerText::typed(text)).await.unwrap();
@@ -1050,6 +1054,7 @@ mod tests {
             &[],
             Some("What do you like to do in your free time?"),
             &learner,
+            ExplanationLanguage::Auto,
         )
         .unwrap();
         println!("user message: {}", req.messages[1].content);

@@ -5,6 +5,8 @@
 //! compile time (like importing a `.md?raw` file in Vite), so the shipped app
 //! never reads prompt files from disk.
 
+use serde::{Deserialize, Serialize};
+
 use crate::db::profiles::Profile;
 use crate::error::AppResult;
 use crate::tutor::analysis::KnownPattern;
@@ -23,6 +25,46 @@ pub const SUMMARY_PROMPT_VERSION: &str = "session_summary_v1";
 /// Keeps the prompt short; callers pass the most frequent ones first.
 const MAX_LEARNER_PATTERNS: usize = 40;
 
+/// Which language correction explanations and session summaries are written
+/// in (setting `analysis.explanationLanguage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExplanationLanguage {
+    /// The native language at A1–A2 (when it's known), the target language
+    /// from B1 up, where reading it is good practice.
+    #[default]
+    Auto,
+    /// Always the native language, or the target language when it's unknown.
+    Native,
+    /// Always the language being practiced.
+    Target,
+}
+
+/// The learner's native language as a prompt name, when it's known and
+/// differs from the target language.
+fn native_name(profile: &Profile, target: &LanguagePack) -> Option<&'static str> {
+    language::display_name(&profile.native_lang).filter(|name| *name != target.name)
+}
+
+/// The prompt name of the language explanations are written in.
+pub fn explanation_language(
+    mode: ExplanationLanguage,
+    profile: &Profile,
+    target: &LanguagePack,
+) -> &'static str {
+    let beginner = matches!(profile.cefr_level.as_str(), "A1" | "A2");
+    let native = native_name(profile, target);
+    let use_native = match mode {
+        ExplanationLanguage::Auto => beginner,
+        ExplanationLanguage::Native => true,
+        ExplanationLanguage::Target => false,
+    };
+    match native {
+        Some(name) if use_native => name,
+        _ => target.prompt_name,
+    }
+}
+
 fn target_pack(profile: &Profile) -> AppResult<LanguagePack> {
     language::require(&profile.target_lang)
 }
@@ -39,10 +81,9 @@ fn language_notes(target: &LanguagePack) -> String {
 
 /// "Their native language is X." or "" when unknown or the same language.
 fn native_language_line(profile: &Profile, target: &LanguagePack) -> String {
-    match language::display_name(&profile.native_lang) {
-        Some(name) if name != target.name => format!("Their native language is {name}."),
-        _ => String::new(),
-    }
+    native_name(profile, target)
+        .map(|name| format!("Their native language is {name}."))
+        .unwrap_or_default()
 }
 
 pub fn tutor_system_prompt(profile: &Profile) -> AppResult<String> {
@@ -66,8 +107,19 @@ pub fn tutor_system_prompt(profile: &Profile) -> AppResult<String> {
 pub fn analysis_system_prompt(
     profile: &Profile,
     learner_patterns: &[KnownPattern],
+    explain: ExplanationLanguage,
 ) -> AppResult<String> {
     let target = target_pack(profile)?;
+    let explanation = explanation_language(explain, profile, &target);
+    // In the native language, the target-language words still stay as they are.
+    let explanation_language = if explanation == target.prompt_name {
+        explanation.to_string()
+    } else {
+        format!(
+            "{explanation}, quoting the {} words as they are",
+            target.prompt_name
+        )
+    };
 
     let mut lines: Vec<String> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
@@ -95,6 +147,7 @@ pub fn analysis_system_prompt(
             "{{explanation_guidance}}",
             explanation_guidance(&profile.cefr_level),
         )
+        .replace("{{explanation_language}}", &explanation_language)
         .replace("{{level_focus}}", level_focus(&profile.cefr_level))
         .replace("{{known_patterns}}", &lines.join("\n"))
         .replace("{{example}}", target.analysis_example);
@@ -103,9 +156,25 @@ pub fn analysis_system_prompt(
 }
 
 /// System prompt for the end-of-session summary.
-pub fn session_summary_prompt(profile: &Profile) -> AppResult<String> {
+pub fn session_summary_prompt(
+    profile: &Profile,
+    explain: ExplanationLanguage,
+) -> AppResult<String> {
     let target = target_pack(profile)?;
+    let explanation = explanation_language(explain, profile, &target);
+    let language_rule = if explanation == target.prompt_name {
+        format!(
+            "Write in {}, with words and sentences that a learner at {} level understands.",
+            target.prompt_name, profile.cefr_level
+        )
+    } else {
+        format!(
+            "Write in {explanation}, in simple, clear sentences. Quote the {} words as they are.",
+            target.prompt_name
+        )
+    };
     let prompt = SESSION_SUMMARY_V1
+        .replace("{{language_rule}}", &language_rule)
         .replace("{{target_language}}", target.prompt_name)
         .replace(
             "{{native_language_line}}",
@@ -122,7 +191,7 @@ fn explanation_guidance(cefr: &str) -> &'static str {
             "One short sentence with very simple words. Avoid grammar terms; show the rule with the words themselves."
         }
         "B1" | "B2" => {
-            "One or two short sentences. Common grammar terms (past simple, article, plural) are fine."
+            "One or two short sentences. Common grammar terms (tense, article, plural) are fine."
         }
         "C1" | "C2" => {
             "One or two concise sentences. You may mention nuance, register or what a native speaker would expect."
@@ -175,11 +244,15 @@ mod tests {
     use super::*;
 
     fn profile(native: &str, cefr: &str) -> Profile {
+        profile_in("en", native, cefr)
+    }
+
+    fn profile_in(target: &str, native: &str, cefr: &str) -> Profile {
         Profile {
             id: "p".into(),
             display_name: "Learner".into(),
             native_lang: native.into(),
-            target_lang: "en".into(),
+            target_lang: target.into(),
             cefr_level: cefr.into(),
             created_at: String::new(),
         }
@@ -235,7 +308,8 @@ mod tests {
                 description: "a/the".into(),
             },
         ];
-        let p = analysis_system_prompt(&profile("pt", "A2"), &learner).unwrap();
+        let p = analysis_system_prompt(&profile("pt", "A2"), &learner, ExplanationLanguage::Target)
+            .unwrap();
         assert!(!p.contains("{{"), "unfilled placeholder in:\n{p}");
         assert!(p.contains("expert English teacher"));
         assert!(p.contains("Their native language is Portuguese."));
@@ -256,13 +330,13 @@ mod tests {
     fn print_analysis_prompt() {
         println!(
             "{}",
-            analysis_system_prompt(&profile("pt", "B1"), &[]).unwrap()
+            analysis_system_prompt(&profile("pt", "B1"), &[], ExplanationLanguage::Auto).unwrap()
         );
     }
 
     #[test]
     fn summary_prompt_fills_placeholders() {
-        let p = session_summary_prompt(&profile("pt", "A2")).unwrap();
+        let p = session_summary_prompt(&profile("pt", "A2"), ExplanationLanguage::Target).unwrap();
         assert!(!p.contains("{{"), "unfilled placeholder in:\n{p}");
         assert!(p.contains("English practice conversation"));
         assert!(p.contains("a learner at A2 level"));
@@ -280,7 +354,7 @@ mod tests {
             include_str!("snapshots/tutor_en_b1.txt")
         );
         assert_eq!(
-            session_summary_prompt(&p).unwrap(),
+            session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
             include_str!("snapshots/summary_en_b1.txt")
         );
     }
@@ -301,7 +375,8 @@ mod tests {
 
     #[test]
     fn analysis_prompt_lists_shared_keys_once() {
-        let p = analysis_system_prompt(&profile("pt", "B1"), &[]).unwrap();
+        let p =
+            analysis_system_prompt(&profile("pt", "B1"), &[], ExplanationLanguage::Auto).unwrap();
         for (key, _) in language::SHARED_PATTERNS {
             assert_eq!(p.matches(&format!("- {key}:")).count(), 1, "{key}");
         }
@@ -313,5 +388,91 @@ mod tests {
         let mut p = profile("en", "B1");
         p.target_lang = "xx".into();
         assert_eq!(tutor_system_prompt(&p).unwrap_err().kind(), "invalid");
+    }
+
+    #[test]
+    fn explanation_language_by_mode_level_and_native() {
+        use ExplanationLanguage::{Auto, Native, Target};
+        let es = language::SPANISH;
+        let lang =
+            |mode, native, cefr| explanation_language(mode, &profile_in("es", native, cefr), &es);
+        for cefr in ["A1", "A2"] {
+            assert_eq!(lang(Auto, "pt", cefr), "Portuguese", "{cefr}");
+            assert_eq!(lang(Native, "pt", cefr), "Portuguese");
+            assert_eq!(lang(Target, "pt", cefr), "Spanish");
+        }
+        for cefr in ["B1", "B2", "C1", "C2"] {
+            assert_eq!(lang(Auto, "pt", cefr), "Spanish", "{cefr}");
+            assert_eq!(lang(Native, "pt", cefr), "Portuguese");
+            assert_eq!(lang(Target, "pt", cefr), "Spanish");
+        }
+        // Unknown native language: always the target language.
+        for mode in [Auto, Native, Target] {
+            for cefr in ["A1", "B2"] {
+                assert_eq!(lang(mode, "und", cefr), "Spanish", "{mode:?} {cefr}");
+            }
+        }
+        // A native speaker practicing their own language gets it either way.
+        assert_eq!(lang(Native, "es", "A1"), "Spanish");
+    }
+
+    #[test]
+    fn native_explanations_reach_both_prompts() {
+        let p = profile_in("es", "pt", "A2");
+        let a = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
+        assert!(
+            a.contains("Write it in Portuguese, quoting the Spanish words as they are, addressed"),
+            "{a}"
+        );
+        let s = session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap();
+        assert!(
+            s.contains("- Write in Portuguese, in simple, clear sentences."),
+            "{s}"
+        );
+        assert!(!s.contains("{{"));
+
+        let b1 = profile_in("es", "pt", "B1");
+        let a = analysis_system_prompt(&b1, &[], ExplanationLanguage::Auto).unwrap();
+        assert!(a.contains("Write it in Spanish, addressed"), "{a}");
+    }
+
+    /// Spanish prompts, checked word for word. After an intended change, run
+    /// `YAPPA_UPDATE_SNAPSHOTS=1 cargo test spanish_prompts` and review the diff.
+    #[test]
+    fn spanish_prompts_match_snapshots() {
+        let p = profile_in("es", "pt", "B1");
+        if std::env::var_os("YAPPA_UPDATE_SNAPSHOTS").is_some() {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tutor/snapshots");
+            for (file, text) in [
+                ("tutor_es_b1.txt", tutor_system_prompt(&p).unwrap()),
+                (
+                    "analysis_es_b1.txt",
+                    analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap(),
+                ),
+                (
+                    "summary_es_b1.txt",
+                    session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+                ),
+            ] {
+                std::fs::write(format!("{dir}/{file}"), text).unwrap();
+            }
+            return;
+        }
+        let tutor = tutor_system_prompt(&p).unwrap();
+        assert!(tutor.contains("practice speaking Spanish"));
+        assert!(tutor.contains("- Always reply in Spanish. Use neutral Latin American Spanish"));
+        assert_eq!(tutor, include_str!("snapshots/tutor_es_b1.txt"));
+
+        let analysis = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
+        assert!(analysis.contains("expert Spanish teacher"));
+        assert!(analysis.contains("- ser_estar: Ser vs estar"));
+        assert!(analysis.contains("la agua"), "has the Spanish example");
+        assert!(!analysis.contains("third_person_s"), "no English keys");
+        assert_eq!(analysis, include_str!("snapshots/analysis_es_b1.txt"));
+
+        assert_eq!(
+            session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+            include_str!("snapshots/summary_es_b1.txt")
+        );
     }
 }

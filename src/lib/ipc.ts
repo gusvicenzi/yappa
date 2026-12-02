@@ -93,7 +93,15 @@ export interface Settings {
   setup: { completed: boolean; preset: PresetId | null };
   /** Microphone (`InputDevice.id`); null = system default. */
   audio: { inputDevice: string | null };
+  analysis: { explanationLanguage: ExplanationLanguage };
 }
+
+/**
+ * Language of correction explanations and session summaries (Rust
+ * `tutor::prompt::ExplanationLanguage`). `auto`: the native language at
+ * A1–A2 when it's known, the language being practiced from B1 up.
+ */
+export type ExplanationLanguage = "auto" | "native" | "target";
 
 /** Rust `audio::devices::InputDevice`. */
 export interface InputDevice {
