@@ -166,6 +166,24 @@ On Windows, M6 has no voice for es/pt/it: the router returns a clear error, and 
 
 - Every learner-facing row carries `target_lang`. Adding a language means adding a `LanguagePack`, its tests and a flag. A language never needs a schema change; M6 needed one only for per-language *levels* (migration 0002).
 
+## How to add a language
+
+A new target language is data plus tests; no schema or logic change.
+
+1. **Pack** (`tutor/language.rs`): add a `LanguagePack` const and list it in `SUPPORTED`. Fill every field:
+   - `code` (BCP-47; add a region only when the variety needs separate progress, like `pt-BR`), `whisper_lang` (the primary subtag), `name`, `prompt_name` (with the variety), `native_name`, `flag`.
+   - `abbreviations`: lowercase, no trailing dot (titles, "etc", "p.ex"-style ones).
+   - `voice_sample`, and `tutor_notes` (variety and register, one or two sentences ending with a dot).
+   - `own_patterns`: the language's own mistake keys, plus overrides of shared keys where the generic wording is too vague (e.g. `articles` with the actual articles). Add `gender_agreement` if the language has gender.
+   - `analysis_example`: one learner sentence with three or four mistakes, the JSON answer with explanations written in the language, and only keys from `patterns()`. Include each kind of mistake you most want the model to file correctly (M6.9: gender errors went under `number_agreement` until the example showed one).
+   - `preferred_tts` (`system` unless Phonon speaks it under a permissive license) and `system_voice_locales` (the variety's locales first).
+   - If the native-language list should name it, add it to `display_name` and to `NATIVE_LANGUAGES` in `src/lib/languages.ts`.
+2. **Tests:** `pack_invariants` runs on its own. Add a pack test (its keys, notes, voices), splitter tests in `tutor/sentences.rs` (abbreviations, decimal commas, the language's own punctuation or elisions), and prompt snapshots in `tutor/prompt.rs` (create the three empty files, then `YAPPA_UPDATE_SNAPSHOTS=1 cargo test <name>_prompts` and read the result). Update the order in `lists_supported_languages_for_the_ui`.
+3. **Quality:** add a `live_<code>_analysis` test in `tutor/analysis.rs` with `check_live_samples`: five sentences with one clear mistake each (avoid ones that are correct in some reading, like Spanish "es cansada") and three correct ones. Run it on the tutor models you recommend, tune the example or descriptions, and write the results and known gaps under "Languages" above.
+4. **Flag:** copy `flags/4x3/<country>.svg` from flag-icons into `src/components/flags/` and add it to `FLAGS` in `Flag.tsx`.
+5. **Voices:** check `say -v '?'` lists voices for the locales, and that a reply round-trips through Whisper in the right language. Note on the watch-list any new voice source and its license.
+6. **Docs:** the README language table, this file's "Languages" section, and PLAN.md.
+
 ## Data flow: one voice turn (M3 end state)
 
 ```
@@ -417,5 +435,7 @@ Tutor models are listed read-only from Ollama (size, parameters, "In use"), with
 | Phonon `40m-*` / `multilingual` tags | CC BY-NC 4.0 | ⚠️ Non-commercial. Covers es/pt/fr/de, **not Italian**. Not used. |
 | macOS system voices (`say`, M6) | OS component | OK. Not bundled or linked; we run `/usr/bin/say`. Enhanced/Premium voices are downloaded by the user in System Settings. |
 | `flag-icons` SVGs (M6) | MIT | OK. A few SVGs vendored with the copyright notice. |
+| Tutor LLMs (via Ollama) | per model | Not bundled. The learner picks and pulls them; the wizard only suggests an installed model. Check a model's license before naming it as a recommendation in docs. |
+| Language packs (prompts, examples, pattern lists) | MIT (ours) | Written for Yappa; no third-party corpora or word lists. |
 | Supertonic 3 (not used) | OpenRAIL-M weights, MIT code | Use restrictions, and the vendor is reportedly winding down. Revisit later. |
 | Piper / Kokoro via sherpa-onnx | Apache/MIT models, **but phonemization uses espeak-ng (GPL-3)** | ⚠️ **Must be resolved before the Windows TTS milestone.** Options: a non-GPL G2P, a separate GPL process, or a dynamic-link analysis. |
