@@ -12,6 +12,7 @@ import {
 } from "../lib/ipc";
 import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
 import { Flag } from "./flags/Flag";
+import { CloudVoicesSettings } from "./CloudVoicesSettings";
 import { LanguageSpeechModels } from "./LanguageSpeechModels";
 import { MicrophoneSettings } from "./MicrophoneSettings";
 import type { SidebarLanguage } from "./Sidebar";
@@ -370,6 +371,10 @@ export function SettingsDialog({
                   Notices when you start and stop talking. Needed for hands-free mode.
                 </p>
                 <SpeechModelPicker kind="vad" selected="silero-vad" onSelect={() => {}} />
+              </section>
+
+              <section>
+                <CloudVoicesSettings />
               </section>
             </>
           )}

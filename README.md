@@ -17,7 +17,15 @@ You talk, Yappa transcribes (Whisper), a local LLM (Ollama) replies as a tutor, 
 
 Each language has its own conversations, level and progress. Pick them in the first-run wizard, or with **+ Add a language** in the sidebar.
 
-**Better voices (macOS):** System Settings → Accessibility → Spoken Content → System voice → Manage Voices… and download an "Enhanced" or "Premium" voice for each language you practice. Yappa picks the best installed one; you can change it in Settings → Tutor voice. On Windows, only English is spoken for now; other languages show replies as text.
+**Better voices (macOS):** System Settings → Accessibility → Spoken Content → System voice → Manage Voices… and download an "Enhanced" or "Premium" voice for each language you practice. Yappa picks the best installed one; you can change it in Settings → Languages. On Windows, only English is spoken for now; other languages show replies as text.
+
+**Google Cloud voices (optional, any OS):** natural voices for every language, including Italian. Only the tutor's replies in the languages you switch over are sent to Google; everything else stays local. The free tier covers about 1 million characters a month of Chirp 3 HD voices (check Google's pricing page for current numbers).
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project and turn on billing (needed even for the free tier).
+2. **APIs & Services → Library**: enable **Cloud Text-to-Speech API**.
+3. **APIs & Services → Credentials → Create credentials → API key**. Edit the key and, under **API restrictions**, allow only the Cloud Text-to-Speech API.
+4. In Yappa: **Settings → Models → Google Cloud voices**, paste the key and Save. It's stored in your OS keychain (macOS may ask once to allow access).
+5. **Settings → Languages**: pick a language, set the engine to **Google Cloud**, choose a voice (Chirp 3 HD voices are listed first) and press ▶.
 
 Corrections are explained in the language you practice from B1 up, and in your native language at A1–A2. Change it in Settings → "Explain corrections in".
 
