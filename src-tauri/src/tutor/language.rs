@@ -232,8 +232,72 @@ pub const SPANISH: LanguagePack = LanguagePack {
     ],
 };
 
+pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
+    code: "pt-BR",
+    whisper_lang: "pt",
+    name: "Portuguese",
+    prompt_name: "Brazilian Portuguese",
+    native_name: "Português",
+    flag: "br",
+    abbreviations: &[
+        "sr", "sra", "srta", "dr", "dra", "prof", "profa", "etc", "pág", "núm", "av", "p.ex",
+        "v.ex", "aprox", "obs",
+    ],
+    voice_sample: "Oi! Vamos praticar português juntos. Sobre o que você quer conversar hoje?",
+    tutor_notes: "Use você with the learner; a gente is fine. Keep it colloquial but correct.",
+    own_patterns: &[
+        ("ser_estar", "Ser vs estar (sou do Brasil, estou cansado)"),
+        (
+            "preposition_contractions",
+            "Prepositions joined with articles (no, na, do, pelo, ao)",
+        ),
+        (
+            "preterite_imperfect",
+            "Preterite vs imperfect (fui ontem, ia todo dia)",
+        ),
+        (
+            "subjunctive",
+            "Subjunctive, including the future subjunctive (espero que venha, quando eu puder)",
+        ),
+        (
+            "personal_infinitive",
+            "Personal infinitive (para nós irmos, antes de eles chegarem)",
+        ),
+        (
+            "gender_agreement",
+            "Gender agreement of articles and adjectives (a casa bonita)",
+        ),
+        (
+            "number_agreement",
+            "Singular and plural agreement (meus amigos, os livros novos)",
+        ),
+        (
+            "object_pronouns",
+            "Object pronouns and where they go (me chama, eu vi ele, te amo)",
+        ),
+        (
+            "articles",
+            "Articles o / a / os / as / um / uma, also before possessives and names",
+        ),
+        (
+            "verb_prepositions",
+            "Verbs that need a preposition: gosto de cozinhar, preciso de ajuda, penso em você",
+        ),
+        (
+            "verb_conjugation",
+            "Verb endings for the subject and tense (você fala, nós comemos)",
+        ),
+    ],
+    analysis_example: r#"Example. Learner: "Sábado passado eu vou com meu amigos assistir um filme em o shopping, e o filme foi muito engraçada."
+{"corrections":[{"kind":"grammar","original":"eu vou","suggestion":"eu fui","explanation":"'Sábado passado' é uma ação terminada no passado, então use o pretérito: 'fui'.","severity":2,"pattern_key":"verb_tense","pattern_description":"Choosing the right tense for the time"},{"kind":"grammar","original":"meu amigos","suggestion":"meus amigos","explanation":"'Amigos' está no plural, então o possessivo também vai no plural: 'meus'.","severity":2,"pattern_key":"number_agreement","pattern_description":"Singular and plural agreement"},{"kind":"grammar","original":"em o shopping","suggestion":"no shopping","explanation":"'Em' e 'o' se juntam e viram 'no'.","severity":1,"pattern_key":"preposition_contractions","pattern_description":"Prepositions joined with articles"},{"kind":"grammar","original":"muito engraçada","suggestion":"muito engraçado","explanation":"'Filme' é masculino, então o adjetivo também é masculino: 'engraçado'.","severity":1,"pattern_key":"gender_agreement","pattern_description":"Gender agreement of articles and adjectives"}],"topics":[{"name":"cinema com amigos","category":"hobbies"}],"vocabulary":[{"word":"sábado","lemma":"sábado","misused":false},{"word":"vou","lemma":"ir","misused":true},{"word":"amigos","lemma":"amigo","misused":false},{"word":"assistir","lemma":"assistir","misused":false},{"word":"filme","lemma":"filme","misused":false},{"word":"shopping","lemma":"shopping","misused":false},{"word":"engraçada","lemma":"engraçado","misused":true}]}"#,
+    preferred_tts: "system",
+    // Brazilian voices only: a European Portuguese voice would model the
+    // wrong accent (pt-PT is a separate pack later, see D6).
+    system_voice_locales: &["pt-BR"],
+};
+
 /// Target languages Yappa supports today.
-pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH];
+pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH, PORTUGUESE_BR];
 
 pub fn pack(code: &str) -> Option<LanguagePack> {
     SUPPORTED.iter().copied().find(|p| p.code == code)
@@ -438,6 +502,30 @@ mod tests {
     }
 
     #[test]
+    fn brazilian_portuguese_has_its_own_keys_and_variety() {
+        assert_eq!(pack("pt-BR"), Some(PORTUGUESE_BR));
+        assert_eq!(pack("pt"), None, "only the Brazilian variety ships");
+        assert_eq!(PORTUGUESE_BR.whisper_lang, "pt");
+        assert_eq!(PORTUGUESE_BR.prompt_name, "Brazilian Portuguese");
+        let keys: Vec<_> = PORTUGUESE_BR.patterns().map(|(k, _)| k).collect();
+        for key in [
+            "ser_estar",
+            "preposition_contractions",
+            "preterite_imperfect",
+            "subjunctive",
+            "personal_infinitive",
+            "gender_agreement",
+            "object_pronouns",
+            "verb_prepositions",
+        ] {
+            assert!(keys.contains(&key), "{key}");
+        }
+        assert!(!keys.contains(&"por_para"), "no Spanish keys");
+        assert!(PORTUGUESE_BR.tutor_notes.contains("você"));
+        assert_eq!(PORTUGUESE_BR.system_voice_locales, ["pt-BR"]);
+    }
+
+    #[test]
     fn lists_supported_languages_for_the_ui() {
         let json = serde_json::to_value(list()).unwrap();
         assert_eq!(
@@ -450,5 +538,6 @@ mod tests {
             })
         );
         assert_eq!(json[1]["nativeName"], "Español");
+        assert_eq!(json[2]["code"], "pt-BR");
     }
 }

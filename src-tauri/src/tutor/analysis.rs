@@ -1065,76 +1065,29 @@ mod tests {
         assert!(a.corrections.iter().all(|c| !c.original.contains("rain")));
     }
 
-    /// Spanish quality check (M6.9): six learner sentences with known
-    /// mistakes and three correct ones through the real prompt and a local
-    /// Ollama model.
-    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_es -- --ignored --nocapture`.
-    /// Each expected mistake lists the pattern keys that count as a hit (a
-    /// slip can honestly be filed under more than one). Reports every sample
+    /// (tutor context, learner text, one entry per mistake: the pattern keys
+    /// that count as a hit, since a slip can honestly be filed under more
+    /// than one). An empty list means the sentence is correct.
+    type LiveSample = (
+        &'static str,
+        &'static str,
+        &'static [&'static [&'static str]],
+    );
+
+    /// Runs `samples` in `target` through the real prompt and a local Ollama
+    /// model (`YAPPA_TEST_MODEL`, default ornith:9b). Prints every result
     /// before failing, so one run shows the whole picture.
-    #[tokio::test]
-    #[ignore]
-    async fn live_es_analysis() {
+    async fn check_live_samples(target: &str, samples: &[LiveSample]) {
         use crate::llm::ollama::OllamaProvider;
         let p = OllamaProvider::new("http://localhost:11434").unwrap();
         let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
         let profile = Profile {
-            target_lang: "es".into(),
+            target_lang: target.into(),
             native_lang: "en".into(),
             ..profile("B1")
         };
-        // (tutor context, learner text, one entry per mistake: accepted keys)
-        let samples: [(&str, &str, &[&[&str]]); 9] = [
-            (
-                "¿Qué hiciste ayer?",
-                "Ayer yo ir al parque con mi amigos.",
-                &[&["verb_tense", "verb_conjugation"], &["number_agreement"]],
-            ),
-            // Known gap: both 9-12B models accept "mi oficina es en el
-            // centro" (ser for location; ser en is right only for events).
-            (
-                "¿A qué se dedica tu hermano?",
-                "Mi hermano está médico en un hospital grande de Bogotá.",
-                &[&["ser_estar"]],
-            ),
-            (
-                "¿Cómo es la casa de tu abuela?",
-                "La casa de mi abuela es muy bonito y tiene un jardín grande.",
-                &[&["gender_agreement"]],
-            ),
-            (
-                "Me alegra poder ayudarte con tu español.",
-                "Muchas gracias para tu ayuda, eres muy amable.",
-                &[&["por_para", "prepositions"]],
-            ),
-            (
-                "¿Qué animales te gustan?",
-                "Yo gusto mucho los perros, pero no los gatos.",
-                &[&["gustar_verbs"]],
-            ),
-            (
-                "¿Qué planes tienes para el fin de semana?",
-                "Quiero que tú vienes a mi fiesta el sábado.",
-                &[&["subjunctive"]],
-            ),
-            (
-                "¿Qué hiciste el fin de semana pasado?",
-                "Fui a la playa con mis amigos y comimos pescado frito.",
-                &[],
-            ),
-            (
-                "¿Qué tipo de películas te gustan?",
-                "Me gustan mucho las películas de terror, pero a mi hermana no le gustan nada.",
-                &[],
-            ),
-            (
-                "¿Cómo te sientes hoy?",
-                "Estoy un poco cansado porque ayer trabajé hasta muy tarde.",
-                &[],
-            ),
-        ];
         let mut failures = Vec::new();
-        for (tutor, text, expected) in samples {
+        for &(tutor, text, expected) in samples {
             let learner = LearnerText::typed(text);
             let req = analysis_request(
                 &profile,
@@ -1170,5 +1123,121 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    /// Spanish quality check (M6.9): six sentences with known mistakes and
+    /// three correct ones.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_es -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_es_analysis() {
+        check_live_samples(
+            "es",
+            &[
+                (
+                    "¿Qué hiciste ayer?",
+                    "Ayer yo ir al parque con mi amigos.",
+                    &[&["verb_tense", "verb_conjugation"], &["number_agreement"]],
+                ),
+                // Known gap: both 9-12B models accept "mi oficina es en el
+                // centro" (ser for location; ser en is right only for events).
+                (
+                    "¿A qué se dedica tu hermano?",
+                    "Mi hermano está médico en un hospital grande de Bogotá.",
+                    &[&["ser_estar"]],
+                ),
+                (
+                    "¿Cómo es la casa de tu abuela?",
+                    "La casa de mi abuela es muy bonito y tiene un jardín grande.",
+                    &[&["gender_agreement"]],
+                ),
+                (
+                    "Me alegra poder ayudarte con tu español.",
+                    "Muchas gracias para tu ayuda, eres muy amable.",
+                    &[&["por_para", "prepositions"]],
+                ),
+                (
+                    "¿Qué animales te gustan?",
+                    "Yo gusto mucho los perros, pero no los gatos.",
+                    &[&["gustar_verbs"]],
+                ),
+                (
+                    "¿Qué planes tienes para el fin de semana?",
+                    "Quiero que tú vienes a mi fiesta el sábado.",
+                    &[&["subjunctive"]],
+                ),
+                (
+                    "¿Qué hiciste el fin de semana pasado?",
+                    "Fui a la playa con mis amigos y comimos pescado frito.",
+                    &[],
+                ),
+                (
+                    "¿Qué tipo de películas te gustan?",
+                    "Me gustan mucho las películas de terror, pero a mi hermana no le gustan nada.",
+                    &[],
+                ),
+                (
+                    "¿Cómo te sientes hoy?",
+                    "Estoy un poco cansado porque ayer trabajé hasta muy tarde.",
+                    &[],
+                ),
+            ],
+        )
+        .await;
+    }
+
+    /// Brazilian Portuguese quality check (M6.10), like `live_es_analysis`.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_pt -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_pt_br_analysis() {
+        check_live_samples(
+            "pt-BR",
+            &[
+                (
+                    "O que você fez ontem?",
+                    "Ontem eu vou no mercado com meu amigos.",
+                    &[&["verb_tense", "verb_conjugation"], &["number_agreement"]],
+                ),
+                (
+                    "Onde você mora?",
+                    "Eu moro em o centro, perto de a praia.",
+                    &[&["preposition_contractions", "prepositions"]],
+                ),
+                (
+                    "Como é a sua cidade?",
+                    "A minha cidade é muito bonito e tranquilo.",
+                    &[&["gender_agreement"]],
+                ),
+                // Known gap: ornith:9b misses "gosto muito cozinhar" (with
+                // an adverb in between); gemma4:12b catches it.
+                (
+                    "Você gosta de cozinhar?",
+                    "Sim, eu gosto cozinhar comida italiana nos fins de semana.",
+                    &[&["verb_prepositions", "prepositions"]],
+                ),
+                (
+                    "Quais são seus planos para as férias?",
+                    "Espero que meus pais vêm me visitar em dezembro.",
+                    &[&["subjunctive"]],
+                ),
+                (
+                    "Como foi o seu fim de semana?",
+                    "Foi ótimo! A gente foi pra praia e comeu peixe frito.",
+                    &[],
+                ),
+                (
+                    "Que tipo de música você curte?",
+                    "Eu curto muito samba, mas meu irmão prefere rock.",
+                    &[],
+                ),
+                (
+                    "Tudo bem com você?",
+                    "Tudo bem, só estou um pouco cansado porque trabalhei até tarde.",
+                    &[],
+                ),
+            ],
+        )
+        .await;
     }
 }

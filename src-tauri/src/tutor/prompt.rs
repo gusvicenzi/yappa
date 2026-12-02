@@ -475,4 +475,51 @@ mod tests {
             include_str!("snapshots/summary_es_b1.txt")
         );
     }
+
+    /// Brazilian Portuguese prompts, checked word for word (regenerate with
+    /// `YAPPA_UPDATE_SNAPSHOTS=1 cargo test portuguese_prompts`).
+    #[test]
+    fn portuguese_prompts_match_snapshots() {
+        let p = profile_in("pt-BR", "en", "B1");
+        if std::env::var_os("YAPPA_UPDATE_SNAPSHOTS").is_some() {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tutor/snapshots");
+            for (file, text) in [
+                ("tutor_pt_br_b1.txt", tutor_system_prompt(&p).unwrap()),
+                (
+                    "analysis_pt_br_b1.txt",
+                    analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap(),
+                ),
+                (
+                    "summary_pt_br_b1.txt",
+                    session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+                ),
+            ] {
+                std::fs::write(format!("{dir}/{file}"), text).unwrap();
+            }
+            return;
+        }
+        let tutor = tutor_system_prompt(&p).unwrap();
+        assert!(tutor.contains("practice speaking Brazilian Portuguese"));
+        assert!(tutor.contains("Brazilian Portuguese. Use você with the learner"));
+        assert_eq!(tutor, include_str!("snapshots/tutor_pt_br_b1.txt"));
+
+        let analysis = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
+        assert!(analysis.contains("expert Brazilian Portuguese teacher"));
+        assert!(analysis.contains("- preposition_contractions:"));
+        assert!(analysis.contains("em o shopping"), "has the example");
+        assert!(!analysis.contains("por_para"), "no Spanish keys");
+        assert_eq!(analysis, include_str!("snapshots/analysis_pt_br_b1.txt"));
+
+        assert_eq!(
+            session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+            include_str!("snapshots/summary_pt_br_b1.txt")
+        );
+    }
+
+    #[test]
+    fn a_portuguese_speaker_learning_brazilian_portuguese_gets_it_either_way() {
+        let p = profile_in("pt-BR", "pt", "A1");
+        let lang = explanation_language(ExplanationLanguage::Native, &p, &language::PORTUGUESE_BR);
+        assert_eq!(lang, "Brazilian Portuguese");
+    }
 }

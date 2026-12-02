@@ -149,7 +149,7 @@ fn force_split_point(s: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::{ENGLISH, SPANISH};
+    use crate::tutor::language::{ENGLISH, PORTUGUESE_BR, SPANISH};
 
     /// Feed `text` in `chunk`-char pieces and collect all sentences.
     fn split(text: &str, chunk: usize) -> Vec<String> {
@@ -291,6 +291,36 @@ mod tests {
         assert_split_es(
             "Hay frutas, p.ej. mangos. Son ricas.",
             &["Hay frutas, p.ej. mangos.", "Son ricas."],
+        );
+    }
+
+    fn assert_split_pt(text: &str, expected: &[&str]) {
+        for n in [1, 2, 3, 5, 8, 1000] {
+            assert_eq!(
+                split_in(&PORTUGUESE_BR, text, n),
+                expected,
+                "chunk {n} of {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn portuguese_abbreviations_and_decimal_commas() {
+        assert_split_pt(
+            "Falei com o Sr. Silva e a Profa. Ana. Custa 2,5 reais, né? Que legal!",
+            &[
+                "Falei com o Sr. Silva e a Profa. Ana.",
+                "Custa 2,5 reais, né?",
+                "Que legal!",
+            ],
+        );
+        assert_split_pt(
+            "Gosto de frutas, p.ex. manga. Obs. é bem doce. E você?",
+            &[
+                "Gosto de frutas, p.ex. manga.",
+                "Obs. é bem doce.",
+                "E você?",
+            ],
         );
     }
 
