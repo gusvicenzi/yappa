@@ -37,11 +37,8 @@ pub struct Take {
     pub rate: u32,
     /// Mic-timeline sample ranges during which a tutor reply played.
     pub replies: Vec<Range<usize>>,
-    /// Mic-timeline sample at which the stand-in learner started talking.
+    /// Mic-timeline sample at which the learner started talking.
     pub learner: Vec<usize>,
-    /// The tutor's audio at the mic rate, placed where it was queued
-    /// (silence elsewhere): the reference a software canceller needs.
-    pub reference: Vec<f32>,
 }
 
 /// What the barge-in rule would have done.
@@ -148,36 +145,26 @@ pub trait Rig {
     fn rate(&self) -> u32;
     /// Mic samples received so far (the take's timeline).
     fn mic_position(&self) -> usize;
-    /// Queue a tutor clip (the canceller's reference, if any).
+    /// Queue a tutor clip.
     fn play_tutor(&self, clip: AudioClip);
     fn tutor_playing(&self) -> bool;
-    /// Play the stand-in learner (not part of any reference).
+    /// Play the stand-in learner as other audio (not the tutor's output).
     fn play_learner(&self, clip: AudioClip);
     /// Stop and return the mic audio from the start.
     fn finish(self: Box<Self>) -> Vec<f32>;
 }
 
 /// Plays `quiet` replies with nobody talking, then `talk_over` replies with
-/// `learner` cutting in 40% of the way through each. Returns the take.
+/// the learner cutting in 40% of the way through each: `learner` is played
+/// as other audio, or with `None` a person is told to talk (the latency
+/// then includes their reaction time). Returns the take.
 pub fn record(
     rig: Box<dyn Rig>,
     quiet: &[AudioClip],
     talk_over: &[AudioClip],
-    learner: &AudioClip,
+    learner: Option<&AudioClip>,
 ) -> AppResult<Take> {
     let rate = rig.rate();
-    let mut take = Take {
-        rate,
-        ..Take::default()
-    };
-    let mut place_reference = |at: usize, clip: &AudioClip| -> AppResult<()> {
-        let samples = resample_mono(&clip.samples, clip.sample_rate, rate)?;
-        if take.reference.len() < at + samples.len() {
-            take.reference.resize(at + samples.len(), 0.0);
-        }
-        take.reference[at..at + samples.len()].copy_from_slice(&samples);
-        Ok(())
-    };
     let mut replies = Vec::new();
     let mut learner_at = Vec::new();
 
@@ -189,12 +176,14 @@ pub fn record(
         .chain(talk_over.iter().map(|c| (c, true)));
     for (clip, cut_in) in clips {
         let start = rig.mic_position();
-        place_reference(start, clip)?;
         rig.play_tutor(clip.clone());
         if cut_in {
             std::thread::sleep(Duration::from_millis(clip.duration_ms() * 2 / 5));
             learner_at.push(rig.mic_position());
-            rig.play_learner(learner.clone());
+            match learner {
+                Some(clip) => rig.play_learner(clip.clone()),
+                None => println!(">>> TALK NOW: say \"{LEARNER_LINE}\" over the tutor"),
+            }
         }
         while rig.tutor_playing() {
             std::thread::sleep(Duration::from_millis(10));
@@ -203,10 +192,12 @@ pub fn record(
         // A gap like the learner thinking, long enough for any echo to die.
         std::thread::sleep(Duration::from_millis(if cut_in { 2_500 } else { 1_000 }));
     }
-    take.mic = rig.finish();
-    take.replies = replies;
-    take.learner = learner_at;
-    Ok(take)
+    Ok(Take {
+        mic: rig.finish(),
+        rate,
+        replies,
+        learner: learner_at,
+    })
 }
 
 /// Counts mic samples as they arrive, for `Rig::mic_position`.
@@ -282,6 +273,66 @@ impl Rig for RawRig {
         // Stopping drops the tap, which ends the collector.
         let _ = self.recording.stop();
         self.collector.join().unwrap_or_default()
+    }
+}
+
+/// The echo-cancelled path: mic and speaker through macOS Voice Processing
+/// I/O.
+/// The stand-in learner plays through rodio, as other audio the canceller
+/// doesn't know about (and may duck).
+#[cfg(target_os = "macos")]
+pub struct VoiceIoRig {
+    io: crate::audio::voice_io::VoiceIo,
+    mic: Arc<std::sync::Mutex<Vec<f32>>>,
+    counter: Counter,
+    learner: crate::audio::playback::Playback,
+}
+
+#[cfg(target_os = "macos")]
+impl VoiceIoRig {
+    pub fn start() -> AppResult<Self> {
+        let mic = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let counter = Counter::default();
+        let (m, c) = (mic.clone(), counter.clone());
+        let io = crate::audio::voice_io::VoiceIo::start(Box::new(move |samples| {
+            m.lock().unwrap().extend_from_slice(samples);
+            c.add(samples.len());
+        }))?;
+        Ok(Self {
+            io,
+            mic,
+            counter,
+            learner: crate::audio::playback::Playback::new(Arc::new(|_| {})),
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Rig for VoiceIoRig {
+    fn rate(&self) -> u32 {
+        crate::audio::voice_io::RATE
+    }
+
+    fn mic_position(&self) -> usize {
+        self.counter.get()
+    }
+
+    fn play_tutor(&self, clip: AudioClip) {
+        let samples = resample_mono(&clip.samples, clip.sample_rate, self.rate()).unwrap();
+        self.io.play(&samples);
+    }
+
+    fn tutor_playing(&self) -> bool {
+        self.io.queued() > 0
+    }
+
+    fn play_learner(&self, clip: AudioClip) {
+        self.learner.enqueue(clip);
+    }
+
+    fn finish(self: Box<Self>) -> Vec<f32> {
+        drop(self.io);
+        std::mem::take(&mut *self.mic.lock().unwrap())
     }
 }
 
@@ -417,27 +468,71 @@ mod tests {
         )
     }
 
+    /// Writes `samples` as a 16-bit WAV when YAPPA_ECHO_WAV_DIR is set.
+    fn save_wav(name: &str, samples: &[f32], rate: u32) {
+        let Some(dir) = std::env::var_os("YAPPA_ECHO_WAV_DIR") else {
+            return;
+        };
+        let path = std::path::Path::new(&dir).join(name);
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for s in samples {
+            w.write_sample((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
+                .unwrap();
+        }
+        w.finalize().unwrap();
+        println!("wrote {}", path.display());
+    }
+
     /// Plays 13 tutor replies (~90 s) on the default output while recording
     /// the default mic, then prints what the barge-in rule would do. Run it
     /// on the MacBook's speakers at normal volume, in a quiet room:
     /// `cargo test live_echo -- --ignored --nocapture`
+    ///
+    /// `YAPPA_ECHO_RIG=voice-io` measures the echo-cancelled path (Voice
+    /// Processing I/O); the default `raw` rig is today's cpal + rodio.
+    /// `YAPPA_ECHO_WAV_DIR=<dir>` saves the mic audio for listening.
+    /// `YAPPA_ECHO_HUMAN=1` asks you to talk over the last 3 replies instead
+    /// of playing a second voice.
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore]
     fn live_echo() {
         use crate::vad::silero::SileroVad;
         let cfg = VadSettings::default();
+        let rig_name = std::env::var("YAPPA_ECHO_RIG").unwrap_or_else(|_| "raw".into());
         println!(
-            "output: built-in speakers = {}, barge-in rule {:.2} for {} ms",
+            "rig {rig_name}, output: built-in speakers = {}, barge-in rule {:.2} for {} ms",
             crate::audio::devices::output_is_built_in_speakers(),
             cfg.barge_in_threshold,
             cfg.barge_in_ms
         );
         let (quiet, talk_over, learner) = clips();
-        let rig = Box::new(RawRig::start().expect("open the mic"));
-        let take = record(rig, &quiet, &talk_over, &learner).unwrap();
-        let mut vad = SileroVad::load(&silero_path()).expect("Silero model");
-        let probs = probabilities(&mut vad, &take.mic, take.rate).unwrap();
-        println!("raw mic: {}", report(&probs, &take, &cfg));
+        // A real person talking over the tutor (the stand-in voice comes out
+        // of the same speakers, and Voice Processing I/O cancels all of
+        // the Mac's own output, so it can't stand in for rig A).
+        let human = std::env::var_os("YAPPA_ECHO_HUMAN").is_some();
+        if human {
+            println!("Stay quiet for 10 replies, then talk over the next 3 when told.");
+        }
+        let rig: Box<dyn Rig> = match rig_name.as_str() {
+            "raw" => Box::new(RawRig::start().expect("open the mic")),
+            "voice-io" => Box::new(VoiceIoRig::start().expect("start voice processing")),
+            other => panic!("unknown rig {other}"),
+        };
+        let take = record(rig, &quiet, &talk_over, (!human).then_some(&learner)).unwrap();
+        let model = silero_path();
+        let score = |label: &str, mic: &[f32]| {
+            let mut vad = SileroVad::load(&model).expect("Silero model");
+            let probs = probabilities(&mut vad, mic, take.rate).unwrap();
+            println!("{label}: {}", report(&probs, &take, &cfg));
+            save_wav(&format!("echo-{label}.wav"), mic, take.rate);
+        };
+        score(&rig_name, &take.mic);
     }
 }

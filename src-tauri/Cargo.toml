@@ -50,6 +50,10 @@ hound = "3.5.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
+# M7: echo-cancelled mic + speaker through the Voice Processing I/O unit
+# (the AEC FaceTime uses). Both are already in the tree via cpal.
+coreaudio-rs = { version = "0.14", default-features = false, features = ["audio_toolbox"] }
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AUComponent", "AudioUnitProperties"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

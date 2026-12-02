@@ -43,6 +43,7 @@ src-tauri/
     stt/       mod.rs whisper.rs stub.rs
     tts/       mod.rs ollama.rs stub.rs
     audio/     mod.rs capture.rs devices.rs playback.rs resample.rs stretch.rs
+               voice_io.rs (macOS echo-cancelled mic + speaker, M7) echo.rs (test harness)
     tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs replay.rs
     vad/       mod.rs (SpeechModel trait, VadMachine, Detector) silero.rs stub.rs
     models/    mod.rs registry.rs download.rs
@@ -270,6 +271,12 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 | Path (MacBook Pro speakers, volume 31%, 2026-12-02) | Peak | Longest run ≥ 0.85 | False barge-ins (10 replies) | Talk-over detected |
 |---|---|---|---|---|
 | Raw mic (cpal + rodio, no AEC) | 1.00 | 3616 ms | 13 | 0 of 3 (echo already fired) |
+| A: Voice Processing I/O (`YAPPA_ECHO_RIG=voice-io`) | 1.00 | 416 ms | 1 | 3 of 3: 2720, 1856, 1600 ms (a person talking; includes reaction time) |
+| B: AEC3 (`sonora` 0.3, offline over the raw take) | 0.81 | 0 ms | 0 | 2 of 3: 2592 ms, missed, 2400 ms (same) |
+
+`YAPPA_ECHO_HUMAN=1` tells a person to talk over the last 3 replies instead of playing the stand-in voice. Voice Processing I/O cancels **all** of the Mac's own output, not just its own stream, so a stand-in voice from the same speakers is erased too and can't measure talk-over on that path. The learner never comes out of the speakers, so that's the behavior we want.
+
+**Decision (M7.2): Voice Processing I/O (option A).** Both cancellers cut the echo from 13 false barge-ins to 0–1. The difference is double-talk: AEC3 suppressed the person along with the echo (one line missed, ~2.5 s for the others), while Voice Processing I/O caught all three, faster. It's also Apple's canceller, tuned for MacBook speakers and mics, and needs no new crates: `coreaudio-rs` and `objc2-audio-toolbox` are already in the tree via cpal. The costs: the tutor's audio must go through the same unit (`audio/voice_io.rs`), not rodio, while it's on, and macOS ducks other apps' audio while it runs (we ask for `AUVoiceIOOtherAudioDuckingLevel::Min`, macOS 14+). So it runs only in hands-free mode on built-in speakers, and push-to-talk keeps full-quality rodio playback. The AEC3 spike (sonora) was dropped and isn't a dependency. Windows will use its own system AEC (the `Communications` audio category) rather than a Rust port. With echo cancelled, the strict barge-in rule (0.85 for 400 ms) is what slows talk-over detection; M7.5 tunes it.
 
 When `SpeechStart` fires while the tutor is speaking, the VAD thread calls `speaker.stop()` (TTS cancelled, queue cleared), arms the gate and emits `vad://state { speaking: true, bargeIn: true }`. The turn then continues like any hands-free turn. Echo is the main risk, so barge-in only works with headphones (or external speakers, at the learner's risk), and Settings explains this.
 

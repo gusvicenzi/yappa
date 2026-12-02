@@ -9,3 +9,6 @@ pub mod echo;
 pub mod playback;
 pub mod resample;
 pub mod stretch;
+#[cfg(target_os = "macos")]
+#[allow(dead_code)] // M7.2 spike: wired into playback in M7.3/M7.4
+pub mod voice_io;
