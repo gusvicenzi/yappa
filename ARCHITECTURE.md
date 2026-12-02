@@ -72,7 +72,8 @@ pub trait LlmProvider: Send + Sync {
 #[async_trait]
 pub trait SttEngine: Send + Sync {
     fn id(&self) -> &'static str;
-    async fn transcribe(&self, pcm_16k_mono: Vec<f32>, lang: &str) -> Result<Transcript>;
+    // `lang` = pack.whisper_lang; `model` = catalog id from stt::resolve_model
+    async fn transcribe(&self, pcm_16k_mono: Vec<f32>, lang: &str, model: &str) -> Result<Transcript>;
 }
 pub struct Transcript { text: String, words: Vec<Word>, avg_confidence: f32 }
 pub struct Word { text: String, start_ms: u32, end_ms: u32, confidence: f32 }
@@ -128,7 +129,7 @@ The UI gets the supported packs from `list_languages` → `LanguageInfo { code, 
   A `{{explanation_language}}` placeholder replaces the hard-coded "Write it in {{target_language}}". Its vocabulary rules stop naming English-only ideas ("phrasal verbs" moves to the English pack's notes).
 - If a language ever needs truly different instructions, it gets `tutor_system_v2_<code>.md` and a pack field that picks it. That isn't needed today.
 
-**Speech recognition.** Whisper always gets `set_language(pack.whisper_lang)`. Auto-detect is never used, because accented learner speech is often detected as English. In our round trip even native-like TTS with an English accent came back as `en`. Model choice is per language (`stt.modelByLang`, with fallbacks; see M6.5). `.en` models are offered only for `en`. For other languages the presets use `whisper-small` (Light) and `whisper-large-v3-turbo-q5_0` (Balanced and Quality). The base multilingual model is offered but not recommended for es/pt/it: the Whisper paper's FLEURS results show the small models making several times more errors than large in these languages. `WhisperStt` keeps one loaded context and swaps when the model changes, so a learner switching languages pays one load (a second or two), not double RAM.
+**Speech recognition.** Whisper always gets `set_language(pack.whisper_lang)`. Auto-detect is never used, because accented learner speech is often detected as English. In our round trip even native-like TTS with an English accent came back as `en`. Model choice is per language: `stt::resolve_model(settings, pack, installed)` takes the language's own pick (`stt.modelByLang`), then the global `stt.whisperModel` if it handles the language, then the preset's `whisper_multilingual` if installed, then any installed multilingual model (largest first, so no download is needed), and finally the preset's model, which the learner is asked to download. A pick that can't handle the language or isn't in the catalog is skipped; no preset (wizard skipped) means Balanced. `start_recording` refuses with the model's name when the resolved model isn't downloaded, and `stop_recording` passes it to the engine. Settings → Speech recognition lists the learner's languages with their resolved model (`list_speech_models_by_lang`), an "Automatic"/per-model select and a download button; the global picker below it is the "Default model". `.en` models are offered only for `en`. For other languages the presets use `whisper-small` (Light) and `whisper-large-v3-turbo-q5_0` (Balanced and Quality). The base multilingual model is offered but not recommended for es/pt/it: the Whisper paper's FLEURS results show the small models making several times more errors than large in these languages. `WhisperStt` keeps one loaded context and swaps when the model changes, so a learner switching languages pays one load (a second or two), not double RAM. Settings saves keep the STT engine (`Engines::rebuild`) when its id is unchanged, so an unrelated change doesn't drop the loaded model.
 
 **Speech synthesis.** `Engines.tts` is a `TtsRouter`: a `HashMap<engine id, Arc<dyn TtsEngine>>` (like a `Map<string, TtsEngine>`) plus `tts.engineByLang`. `synthesize` picks the engine from `TtsOptions.lang`. Engines declare `languages()`:
 - `OllamaTts` (Phonon 31M): `["en"]`.
@@ -285,6 +286,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |
 | `list_languages` | supported packs: code, name, native name, flag (M6) | – |
 | `list_languages` → `LanguageInfo[]` | the supported packs, for the add-a-language picker (M6.3) | – |
+| `list_speech_models_by_lang` → `LanguageSpeechModel[]` | per learner language: resolved Whisper model id, name, source, installed (M6.5) | – |
 | `list_learner_languages` / `add_learner_language(lang, cefr)` / `update_learner_language(target_lang, cefr_level)` → `LearnerLanguage` / `set_active_language(target_lang)` → `Profile` | per-language levels, active section (M6; the last two since M6.2) | – |
 
 M6 signature changes: `start_session(target_lang)`, `get_progress_summary(target_lang)` and `start_recording(session_id, hands_free)` (done in M6.2), then `get_tts_info(lang)` and `preview_voice(lang, voice)` (M6.6). `SessionListItem` gains `targetLang`. Prompts (tutor, analysis, summary) get the profile through `profiles::for_language(profile_id, session.target_lang)`, which carries that language's level and falls back to B1 with a warning if the row is missing. TS mirrors in `src/lib/ipc.ts`:

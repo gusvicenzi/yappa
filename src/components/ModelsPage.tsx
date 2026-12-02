@@ -11,7 +11,7 @@ import {
   type ModelsOverview,
   type Settings,
 } from "../lib/ipc";
-import type { LanguageView } from "../lib/languages";
+import { languageView, supportsLanguage, type LanguageView } from "../lib/languages";
 import { toast } from "../lib/toast";
 import { LicenseDialog } from "./LicenseDialog";
 
@@ -19,12 +19,6 @@ const KIND_TITLES: Record<ModelKind, string> = {
   stt: "Speech recognition",
   vad: "Voice detection",
 };
-
-/** Does model `m` handle language `code` ("pt-BR" matches a "pt" model)? */
-function supportsLanguage(m: ModelStatus, code: string): boolean {
-  const primary = code.split("-")[0];
-  return m.languages.some((l) => l === "*" || l === code || l === primary);
-}
 
 /**
  * Model manager: Yappa's downloaded models, disk usage, and Ollama's tutor
@@ -43,11 +37,21 @@ export function ModelsPage({
   const [licenseFor, setLicenseFor] = useState<ModelStatus | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
+  /** Language names keyed by the speech model they use. */
+  const [usedBy, setUsedBy] = useState<Map<string, string[]>>(new Map());
+
   const refresh = useCallback(
     () =>
-      api
-        .getModelsOverview()
-        .then(setOverview)
+      Promise.all([api.getModelsOverview(), api.listSpeechModelsByLang(), api.listLanguages()])
+        .then(([o, byLang, supported]) => {
+          setOverview(o);
+          const used = new Map<string, string[]>();
+          for (const l of byLang) {
+            const name = languageView(supported, l.targetLang).name;
+            used.set(l.modelId, [...(used.get(l.modelId) ?? []), name]);
+          }
+          setUsedBy(used);
+        })
         .catch((e: unknown) => setError(errorMessage(e))),
     [],
   );
@@ -87,8 +91,9 @@ export function ModelsPage({
 
   /** Why Yappa needs this model right now, if it does. */
   function usage(m: ModelStatus): string | null {
-    if (m.kind === "stt" && m.id === settings.stt.whisperModel)
-      return "Yappa uses this one for speech recognition. The microphone won't work until you download a speech model again.";
+    const languages = m.kind === "stt" ? usedBy.get(m.id) : undefined;
+    if (languages)
+      return `Yappa uses this one to understand you in ${languages.join(", ")}. The microphone won't work there until you download a speech model again.`;
     if (m.kind === "vad" && settings.vad.handsFree)
       return "Hands-free mode needs this. It will turn off until you download it again.";
     return null;

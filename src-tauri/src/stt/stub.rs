@@ -13,7 +13,12 @@ impl SttEngine for StubStt {
         "stub"
     }
 
-    async fn transcribe(&self, _pcm_16k_mono: Vec<f32>, _lang: &str) -> AppResult<Transcript> {
+    async fn transcribe(
+        &self,
+        _pcm_16k_mono: Vec<f32>,
+        _lang: &str,
+        _model: &str,
+    ) -> AppResult<Transcript> {
         let words = vec![
             word("I", 0, 200, 0.98),
             word("goes", 200, 500, 0.71),
@@ -45,7 +50,10 @@ mod tests {
 
     #[tokio::test]
     async fn returns_words_matching_text() {
-        let t = StubStt.transcribe(vec![0.0; 16_000], "en").await.unwrap();
+        let t = StubStt
+            .transcribe(vec![0.0; 16_000], "en", "any")
+            .await
+            .unwrap();
         let joined: Vec<&str> = t.words.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(joined.join(" "), t.text);
         assert!(t.avg_confidence > 0.0 && t.avg_confidence <= 1.0);

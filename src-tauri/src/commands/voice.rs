@@ -13,9 +13,11 @@ use crate::db::messages::Message;
 use crate::db::sessions;
 use crate::error::{AppError, AppResult};
 use crate::models;
+use crate::settings::Settings;
 use crate::state::AppState;
-use crate::stt::whisper;
-use crate::tutor::orchestrator::{self, TurnEvent};
+use crate::stt::{self, ResolvedModel, whisper};
+use crate::tutor::language::{self, LanguagePack};
+use crate::tutor::orchestrator::{self, Transcriber, TurnEvent};
 use crate::tutor::speech::SentenceSink;
 use crate::vad::{self, Listen, VadEvent, silero::SileroVad};
 
@@ -59,23 +61,12 @@ pub async fn start_recording(
     }
 
     let settings = crate::settings::load(&state.db).await?;
-    if settings.engines.stt == whisper::ID
-        && models::installed_path(&state.db, &state.data_dir, &settings.stt.whisper_model)
-            .await?
-            .is_none()
-    {
-        return Err(AppError::Invalid(
-            "Download a speech model in Settings to use the microphone.".into(),
-        ));
-    }
     if settings.engines.stt == whisper::ID {
-        // An English-only (".en") model can't transcribe other languages.
-        if let Some(entry) = models::registry::find(&settings.stt.whisper_model)
-            && !entry.supports(&session.target_lang)
-        {
+        let (pack, model) = speech_model(&state, &settings, &session.target_lang).await?;
+        if !model.installed {
             return Err(AppError::Invalid(format!(
-                "{} only understands English. Pick a multilingual speech model in Settings.",
-                entry.name
+                "To talk in {}, download the speech model \"{}\" in Settings → Speech recognition.",
+                pack.name, model.name
             )));
         }
     }
@@ -175,11 +166,16 @@ pub async fn stop_recording(
 
     let engines = state.engines();
     let settings = crate::settings::load(&state.db).await?;
+    let session = sessions::get(&state.db, &session_id).await?;
+    let (_, stt_model) = speech_model(&state, &settings, &session.target_lang).await?;
     let speech = super::speech::begin_reply(&app, &state, &settings);
     let result = orchestrator::voice_turn(
         &state.db,
         engines.llm.as_ref(),
-        engines.stt.as_ref(),
+        Transcriber {
+            engine: engines.stt.as_ref(),
+            model: stt_model.model_id,
+        },
         &session_id,
         audio,
         speech.as_ref().map(|s| s as &dyn SentenceSink),
@@ -193,6 +189,18 @@ pub async fn stop_recording(
     // Analyze the transcript now that the reply is done (see chat.rs).
     state.analysis.nudge();
     result
+}
+
+/// The speech model for `target_lang` (see `stt::resolve_model`).
+pub(crate) async fn speech_model(
+    state: &AppState,
+    settings: &Settings,
+    target_lang: &str,
+) -> AppResult<(LanguagePack, ResolvedModel)> {
+    let pack = language::require(target_lang)?;
+    let installed = models::installed_ids(&state.db, &state.data_dir).await?;
+    let model = stt::resolve_model(settings, &pack, &installed);
+    Ok((pack, model))
 }
 
 /// Stop recording and throw the audio away (e.g. the button was released

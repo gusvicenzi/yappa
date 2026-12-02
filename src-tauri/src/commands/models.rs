@@ -1,9 +1,12 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::db::{learner_languages, profiles};
 use crate::error::{AppError, AppResult};
 use crate::models::{self, ModelStatus, ModelsOverview};
 use crate::state::AppState;
+use crate::stt::{self, ResolvedModel};
+use crate::tutor::language;
 
 /// Payload of the global `models://progress` event.
 #[derive(Clone, Serialize)]
@@ -12,6 +15,37 @@ struct DownloadProgress<'a> {
     id: &'a str,
     downloaded: u64,
     total: u64,
+}
+
+/// The speech model each of the learner's languages uses (Settings →
+/// Speech recognition, Models page).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageSpeechModel {
+    target_lang: String,
+    #[serde(flatten)]
+    model: ResolvedModel,
+}
+
+#[tauri::command]
+pub async fn list_speech_models_by_lang(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<LanguageSpeechModel>> {
+    let settings = crate::settings::load(&state.db).await?;
+    let profile = profiles::ensure_default(&state.db).await?;
+    let installed = models::installed_ids(&state.db, &state.data_dir).await?;
+    let mut out = Vec::new();
+    for l in learner_languages::list(&state.db, &profile.id).await? {
+        // A language whose pack was removed can't be practiced; skip it.
+        let Some(pack) = language::pack(&l.target_lang) else {
+            continue;
+        };
+        out.push(LanguageSpeechModel {
+            model: stt::resolve_model(&settings, &pack, &installed),
+            target_lang: l.target_lang,
+        });
+    }
+    Ok(out)
 }
 
 #[tauri::command]

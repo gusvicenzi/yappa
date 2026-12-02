@@ -41,8 +41,12 @@ pub struct Preset {
     pub id: PresetId,
     pub name: &'static str,
     pub description: &'static str,
-    /// Whisper model id from `models::registry`.
+    /// Whisper model id from `models::registry`: the default (global) pick,
+    /// English-only where that's more accurate.
     pub whisper_model: &'static str,
+    /// Multilingual Whisper model for languages `whisper_model` can't handle
+    /// (see `stt::resolve_model`).
+    pub whisper_multilingual: &'static str,
     /// Largest tutor model, in billions of parameters. Bigger models write
     /// better replies but answer more slowly, and a conversation needs quick
     /// turns, so even Quality stays mid-sized.
@@ -55,6 +59,7 @@ pub const PRESETS: [Preset; 3] = [
         name: "Light",
         description: "Fast on any machine. Simpler tutor replies, and speech recognition can miss strong accents.",
         whisper_model: "whisper-base.en",
+        whisper_multilingual: "whisper-small",
         llm_max_billions: 4.5,
     },
     Preset {
@@ -62,6 +67,7 @@ pub const PRESETS: [Preset; 3] = [
         name: "Balanced",
         description: "Good replies and accurate speech recognition. Best for most computers with 16 GB of memory.",
         whisper_model: "whisper-small.en",
+        whisper_multilingual: "whisper-large-v3-turbo-q5_0",
         llm_max_billions: 9.5,
     },
     Preset {
@@ -69,12 +75,12 @@ pub const PRESETS: [Preset; 3] = [
         name: "Quality",
         description: "The most natural tutor and the most accurate transcripts. Needs 32 GB of memory or more.",
         whisper_model: "whisper-medium.en",
+        whisper_multilingual: "whisper-large-v3-turbo-q5_0",
         llm_max_billions: 14.5,
     },
 ];
 
-#[cfg(test)]
-fn preset(id: PresetId) -> &'static Preset {
+pub fn preset(id: PresetId) -> &'static Preset {
     // PRESETS is ordered like the enum, so this can't go out of bounds.
     &PRESETS[id as usize]
 }
@@ -250,6 +256,10 @@ mod tests {
             assert_eq!(preset(p.id).id, p.id);
             let entry = crate::models::registry::find(p.whisper_model).expect(p.whisper_model);
             assert_eq!(entry.kind, crate::models::registry::ModelKind::Stt);
+            let multi = crate::models::registry::find(p.whisper_multilingual)
+                .expect(p.whisper_multilingual);
+            assert_eq!(multi.kind, crate::models::registry::ModelKind::Stt);
+            assert_eq!(multi.languages, ["*"], "{}", multi.id);
         }
     }
 

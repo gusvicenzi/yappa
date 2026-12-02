@@ -1,7 +1,10 @@
 //! Embedded whisper.cpp via `whisper-rs` (Metal on Apple Silicon).
 //!
-//! The model is loaded lazily on first use and cached; switching the model
-//! in settings rebuilds the engine (see `engines.rs`), which drops the old one.
+//! The model is chosen per call (`stt::resolve_model` picks it per
+//! language) and loaded lazily. Only **one** model is kept in memory: asking
+//! for another one drops the loaded model before loading the new one, so
+//! switching between a Spanish and an English conversation costs a reload
+//! (a second or two) but RAM stays flat.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,61 +18,80 @@ use crate::models::{self, registry};
 
 pub const ID: &str = "whisper";
 
-pub struct WhisperStt {
+struct Loaded {
     model_id: String,
-    model_path: Option<PathBuf>,
-    /// Loaded model. `Mutex<Option<..>>` = "load once, then share".
-    ctx: Mutex<Option<Arc<WhisperContext>>>,
+    ctx: Arc<WhisperContext>,
+}
+
+pub struct WhisperStt {
+    data_dir: PathBuf,
+    /// Tests: load this file whatever model is asked for.
+    path_override: Option<PathBuf>,
+    /// The loaded model, if any. `Mutex<Option<..>>` = "load once, then
+    /// share"; the `Arc` lets a running transcription keep using its model
+    /// even if the slot is swapped meanwhile.
+    loaded: Mutex<Option<Loaded>>,
 }
 
 impl WhisperStt {
-    /// `data_dir` is where downloaded models live. The model file doesn't
-    /// have to exist yet; `transcribe` reports a friendly error if missing.
-    pub fn new(data_dir: &Path, model_id: &str) -> Self {
-        let model_path = registry::find(model_id).map(|e| models::model_path(data_dir, e));
+    /// `data_dir` is where downloaded models live. Model files don't have to
+    /// exist yet; `transcribe` reports a friendly error if one is missing.
+    pub fn new(data_dir: &Path) -> Self {
         Self {
-            model_id: model_id.to_string(),
-            model_path,
-            ctx: Mutex::new(None),
+            data_dir: data_dir.to_path_buf(),
+            path_override: None,
+            loaded: Mutex::new(None),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn from_path(path: PathBuf) -> Self {
         Self {
-            model_id: "test".into(),
-            model_path: Some(path),
-            ctx: Mutex::new(None),
+            data_dir: PathBuf::new(),
+            path_override: Some(path),
+            loaded: Mutex::new(None),
         }
     }
 
-    fn context(&self) -> AppResult<Arc<WhisperContext>> {
-        let mut slot = self.ctx.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ctx) = slot.as_ref() {
-            return Ok(ctx.clone());
+    fn model_path(&self, model_id: &str) -> Option<PathBuf> {
+        self.path_override
+            .clone()
+            .or_else(|| registry::find(model_id).map(|e| models::model_path(&self.data_dir, e)))
+    }
+
+    fn context(&self, model_id: &str) -> AppResult<Arc<WhisperContext>> {
+        let mut slot = self.loaded.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(loaded) = slot.as_ref().filter(|l| l.model_id == model_id) {
+            return Ok(loaded.ctx.clone());
         }
         let path = self
-            .model_path
-            .as_ref()
+            .model_path(model_id)
             .filter(|p| p.is_file())
             .ok_or_else(|| {
+                let name = registry::find(model_id).map_or(model_id, |e| e.name);
                 AppError::Invalid(format!(
-                    "The speech model '{}' isn't downloaded yet. Download it in Settings.",
-                    self.model_id
+                    "The speech model '{name}' isn't downloaded yet. Download it in Settings."
                 ))
             })?;
+        // Free the old model first, so two never sit in memory together.
+        if let Some(old) = slot.take() {
+            tracing::info!(from = %old.model_id, to = %model_id, "switching whisper model");
+        }
         let started = std::time::Instant::now();
         let mut params = WhisperContextParameters::default();
         params.use_gpu(true);
-        let ctx = WhisperContext::new_with_params(path, params)
+        let ctx = WhisperContext::new_with_params(&path, params)
             .map_err(|e| stt_err(format!("could not load the speech model: {e}")))?;
         tracing::info!(
-            model = %self.model_id,
+            model = %model_id,
             ms = started.elapsed().as_millis() as u64,
             "whisper model loaded"
         );
         let ctx = Arc::new(ctx);
-        *slot = Some(ctx.clone());
+        *slot = Some(Loaded {
+            model_id: model_id.to_string(),
+            ctx: ctx.clone(),
+        });
         Ok(ctx)
     }
 }
@@ -80,7 +102,12 @@ impl SttEngine for WhisperStt {
         ID
     }
 
-    async fn transcribe(&self, pcm_16k_mono: Vec<f32>, lang: &str) -> AppResult<Transcript> {
+    async fn transcribe(
+        &self,
+        pcm_16k_mono: Vec<f32>,
+        lang: &str,
+        model: &str,
+    ) -> AppResult<Transcript> {
         // Less than 0.3 s of audio: nothing useful to transcribe.
         if pcm_16k_mono.len() < 4_800 {
             return Ok(Transcript {
@@ -89,7 +116,7 @@ impl SttEngine for WhisperStt {
                 avg_confidence: 0.0,
             });
         }
-        let ctx = self.context()?;
+        let ctx = self.context(model)?;
         let lang = lang.to_string();
         // whisper is CPU/GPU-bound and blocking: run it off the async runtime.
         tokio::task::spawn_blocking(move || run(&ctx, &pcm_16k_mono, &lang))
@@ -276,9 +303,13 @@ mod tests {
 
     #[tokio::test]
     async fn missing_model_is_a_friendly_error() {
-        let stt = WhisperStt::new(Path::new("/nonexistent"), "whisper-base.en");
-        let err = stt.transcribe(vec![0.0; 16_000], "en").await.unwrap_err();
+        let stt = WhisperStt::new(Path::new("/nonexistent"));
+        let err = stt
+            .transcribe(vec![0.0; 16_000], "en", "whisper-base.en")
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), "invalid");
+        assert!(err.to_string().contains("Whisper base (English)"), "{err}");
         assert!(err.to_string().contains("Download it in Settings"));
     }
 
@@ -295,7 +326,7 @@ mod tests {
             .map(|s| s.unwrap() as f32 / i16::MAX as f32)
             .collect();
         let stt = WhisperStt::from_path(PathBuf::from(model));
-        let t = stt.transcribe(samples, "en").await.unwrap();
+        let t = stt.transcribe(samples, "en", "test").await.unwrap();
         println!("{}\navg confidence {:.2}", t.text, t.avg_confidence);
         for w in &t.words {
             println!(

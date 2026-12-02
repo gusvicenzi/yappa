@@ -10,6 +10,7 @@ import {
   type Settings,
 } from "../lib/ipc";
 import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
+import { LanguageSpeechModels } from "./LanguageSpeechModels";
 import { MicrophoneSettings } from "./MicrophoneSettings";
 import { SpeechModelPicker } from "./SpeechModelPicker";
 import { VoiceSettings } from "./VoiceSettings";
@@ -79,12 +80,10 @@ export function SettingsDialog({
     }
   }
 
-  async function saveWhisperModel(whisperModel: string) {
+  async function saveStt(stt: Settings["stt"]) {
     setSaveError(null);
     try {
-      onSettingsChange(
-        await api.updateSettings({ ...settings, stt: { ...settings.stt, whisperModel } }),
-      );
+      onSettingsChange(await api.updateSettings({ ...settings, stt }));
     } catch (e) {
       setSaveError(errorMessage(e));
     }
@@ -207,9 +206,15 @@ export function SettingsDialog({
 
         <section className="space-y-2">
           <h3 className="text-sm font-medium">Speech recognition (Whisper)</h3>
+          <LanguageSpeechModels settings={settings} onSave={(stt) => void saveStt(stt)} />
+          <h4 className="pt-2 text-xs font-medium text-slate-600">Default model</h4>
+          <p className="text-xs text-slate-500">
+            Used for every language it understands that is set to Automatic. English-only models are
+            more accurate in English.
+          </p>
           <SpeechModelPicker
             selected={settings.stt.whisperModel}
-            onSelect={(id) => void saveWhisperModel(id)}
+            onSelect={(id) => void saveStt({ ...settings.stt, whisperModel: id })}
           />
         </section>
 

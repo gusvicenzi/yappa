@@ -69,7 +69,12 @@ export interface AppInfo {
 export interface Settings {
   engines: EngineIds;
   llm: { model: string | null; ollamaUrl: string };
-  stt: { whisperModel: string };
+  stt: {
+    /** Default model, for every language it handles without a pick of its own. */
+    whisperModel: string;
+    /** The learner's model per target language (`{ es: "whisper-small" }`). */
+    modelByLang: Record<string, string>;
+  };
   tts: { ollamaModel: string; voice: string | null; speed: number; autoSpeak: boolean };
   /** Rust `PatternRule`: clean turns before a pattern is improving/mastered. */
   patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
@@ -135,6 +140,8 @@ export interface PresetOption {
   name: string;
   description: string;
   whisperModel: string;
+  /** Multilingual Whisper model for languages `whisperModel` can't handle. */
+  whisperMultilingual: string;
   /** Largest tutor model, in billions of parameters. */
   llmMaxBillions: number;
   suggestedLlm: string | null;
@@ -269,6 +276,18 @@ export interface ModelsOverview {
   modelsDir: string;
 }
 
+/** Rust `stt::ModelSource`: why a language uses its speech model. */
+export type SpeechModelSource = "language" | "global" | "preset" | "installed";
+
+/** Rust `commands::models::LanguageSpeechModel` (`stt::resolve_model`). */
+export interface LanguageSpeechModel {
+  targetLang: string;
+  modelId: string;
+  name: string;
+  source: SpeechModelSource;
+  installed: boolean;
+}
+
 export interface Voice {
   id: string;
   name: string;
@@ -358,6 +377,8 @@ export const api = {
   downloadModel: (id: string, acceptLicense: boolean) =>
     invoke<void>("download_model", { id, acceptLicense }),
   deleteModel: (id: string) => invoke<void>("delete_model", { id }),
+  /** The speech model each of the learner's languages uses. */
+  listSpeechModelsByLang: () => invoke<LanguageSpeechModel[]>("list_speech_models_by_lang"),
 
   /** Target languages Yappa supports (not the learner's own languages). */
   listLanguages: () => invoke<SupportedLanguage[]>("list_languages"),

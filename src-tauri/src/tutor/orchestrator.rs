@@ -92,12 +92,23 @@ pub async fn text_turn(
     stream_reply(db, llm, &session, speech, &emit).await
 }
 
+/// The STT engine plus the model it should use for this turn.
+///
+/// Rust note: `Copy` on a struct of references makes passing it around as
+/// cheap and implicit as passing the two references themselves.
+#[derive(Clone, Copy)]
+pub struct Transcriber<'a> {
+    pub engine: &'a dyn SttEngine,
+    /// Catalog id from `stt::resolve_model` for the session's language.
+    pub model: &'a str,
+}
+
 /// Run a spoken turn from a finished recording. Returns `None` when no
 /// speech was recognized (nothing is saved in that case).
 pub async fn voice_turn(
     db: &SqlitePool,
     llm: &dyn LlmProvider,
-    stt: &dyn SttEngine,
+    stt: Transcriber<'_>,
     session_id: &str,
     audio: Captured,
     speech: Option<&dyn SentenceSink>,
@@ -111,7 +122,10 @@ pub async fn voice_turn(
     let pcm = resample_mono(&audio.samples, audio.sample_rate, WHISPER_SAMPLE_RATE)?;
     // Whisper takes "pt", not "pt-BR". The language is always forced:
     // auto-detect hears accented speech as English.
-    let transcript = stt.transcribe(pcm, lang.whisper_lang).await?;
+    let transcript = stt
+        .engine
+        .transcribe(pcm, lang.whisper_lang, stt.model)
+        .await?;
     let stt_ms = started.elapsed().as_millis() as i64;
     tracing::debug!(audio_ms = audio.duration_ms(), stt_ms, "speech transcribed");
 
@@ -129,7 +143,7 @@ pub async fn voice_turn(
     let user_msg = messages::append(
         db,
         NewMessage {
-            stt_engine: Some(stt.id()),
+            stt_engine: Some(stt.engine.id()),
             stt_avg_confidence: Some(transcript.avg_confidence as f64),
             latency_ms: Some(stt_ms),
             analysis_status: AnalysisStatus::Pending,
@@ -439,7 +453,10 @@ mod tests {
         let tutor = voice_turn(
             &pool,
             &StubLlm,
-            &StubStt,
+            Transcriber {
+                engine: &StubStt,
+                model: "stub-model",
+            },
             &s.id,
             one_second_at(48_000),
             None,
@@ -475,7 +492,7 @@ mod tests {
             fn id(&self) -> &'static str {
                 "silent"
             }
-            async fn transcribe(&self, _: Vec<f32>, _: &str) -> AppResult<Transcript> {
+            async fn transcribe(&self, _: Vec<f32>, _: &str, _: &str) -> AppResult<Transcript> {
                 Ok(Transcript {
                     text: "  ".into(),
                     words: vec![],
@@ -489,7 +506,10 @@ mod tests {
         let out = voice_turn(
             &pool,
             &StubLlm,
-            &Silent,
+            Transcriber {
+                engine: &Silent,
+                model: "stub-model",
+            },
             &s.id,
             one_second_at(16_000),
             None,
@@ -542,9 +562,18 @@ mod tests {
         let llm = crate::llm::ollama::OllamaProvider::new("http://localhost:11434").unwrap();
         let stt = crate::stt::whisper::WhisperStt::from_path(std::path::PathBuf::from(model));
         let events = Mutex::new(Vec::new());
-        let reply = voice_turn(&pool, &llm, &stt, &s.id, audio, None, |e| {
-            events.lock().unwrap().push(e)
-        })
+        let reply = voice_turn(
+            &pool,
+            &llm,
+            Transcriber {
+                engine: &stt,
+                model: "live",
+            },
+            &s.id,
+            audio,
+            None,
+            |e| events.lock().unwrap().push(e),
+        )
         .await
         .unwrap()
         .unwrap();

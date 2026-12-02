@@ -83,6 +83,19 @@ pub async fn list(db: &SqlitePool, data_dir: &Path) -> AppResult<Vec<ModelStatus
     Ok(out)
 }
 
+/// Ids of the downloaded models (for `stt::resolve_model`).
+pub async fn installed_ids(
+    db: &SqlitePool,
+    data_dir: &Path,
+) -> AppResult<std::collections::HashSet<String>> {
+    Ok(list(db, data_dir)
+        .await?
+        .into_iter()
+        .filter(|m| m.installed)
+        .map(|m| m.entry.id.to_string())
+        .collect())
+}
+
 pub async fn overview(db: &SqlitePool, data_dir: &Path) -> AppResult<ModelsOverview> {
     let dir = data_dir.join("models");
     let walk = dir.clone();

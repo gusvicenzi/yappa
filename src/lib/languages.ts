@@ -1,4 +1,4 @@
-import type { SupportedLanguage } from "./ipc";
+import type { ModelStatus, SupportedLanguage } from "./ipc";
 
 // Native-language choices. Codes must match `tutor/language.rs::display_name`
 // on the Rust side so the tutor prompt can name the learner's language.
@@ -50,4 +50,10 @@ export interface LanguageView {
 export function languageView(supported: SupportedLanguage[], code: string): LanguageView {
   const pack = supported.find((l) => l.code === code);
   return pack ?? { code, name: code.toUpperCase(), nativeName: code.toUpperCase(), flag: "" };
+}
+
+/** Does model `m` handle language `code` ("pt-BR" matches a "pt" model)? */
+export function supportsLanguage(m: ModelStatus, code: string): boolean {
+  const primary = code.split("-")[0];
+  return m.languages.some((l) => l === "*" || l === code || l === primary);
 }

@@ -5,6 +5,8 @@
 //! later version) is filled from `Default` instead of failing to load, similar
 //! to `{ ...defaults, ...stored }` in TS.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -77,14 +79,22 @@ impl Default for LlmSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SttSettings {
-    /// Whisper model id from the model catalog (`models::registry`).
+    /// Default Whisper model id from the model catalog (`models::registry`).
+    /// Used for every language it handles that has no pick of its own.
     pub whisper_model: String,
+    /// The learner's model per target language (`"es" -> "whisper-small"`).
+    /// See `stt::resolve_model` for the full order.
+    ///
+    /// Rust note: `BTreeMap` is a sorted map, so the saved JSON keeps a
+    /// stable key order (a `HashMap` would shuffle it on every save).
+    pub model_by_lang: BTreeMap<String, String>,
 }
 
 impl Default for SttSettings {
     fn default() -> Self {
         Self {
             whisper_model: "whisper-base.en".into(),
+            model_by_lang: BTreeMap::new(),
         }
     }
 }
@@ -142,6 +152,9 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
         tracing::debug!(stored = %s.stt.whisper_model, "unknown whisper model, using default");
         s.stt.whisper_model = SttSettings::default().whisper_model;
     }
+    s.stt
+        .model_by_lang
+        .retain(|_, id| crate::models::registry::find(id).is_some());
     Ok(s)
 }
 
@@ -211,6 +224,9 @@ mod tests {
         s.setup.completed = true;
         s.setup.preset = Some(PresetId::Balanced);
         s.audio.input_device = Some("coreaudio:BuiltInMicrophoneDevice".into());
+        s.stt
+            .model_by_lang
+            .insert("es".into(), "whisper-small".into());
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);
@@ -240,6 +256,23 @@ mod tests {
         assert_eq!(
             load(&pool).await.unwrap().stt.whisper_model,
             "whisper-base.en"
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_per_language_models_are_dropped() {
+        let pool = db::connect_in_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO settings VALUES ('stt', '{\"modelByLang\":{\"es\":\"gone\",\"it\":\"whisper-small\"}}', '')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let s = load(&pool).await.unwrap();
+        assert_eq!(s.stt.whisper_model, "whisper-base.en");
+        assert_eq!(
+            s.stt.model_by_lang.into_iter().collect::<Vec<_>>(),
+            [("it".to_string(), "whisper-small".to_string())]
         );
     }
 

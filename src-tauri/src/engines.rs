@@ -38,9 +38,20 @@ impl Engines {
         let ids = &settings.engines;
         Ok(Self {
             llm: build_llm(&ids.llm, settings)?,
-            stt: build_stt(&ids.stt, settings, data_dir)?,
+            stt: build_stt(&ids.stt, data_dir)?,
             tts: build_tts(&ids.tts, settings)?,
         })
+    }
+
+    /// Like `build`, but keeps the current STT engine when its id didn't
+    /// change: it holds the loaded Whisper model, and unrelated settings
+    /// (a checkbox) shouldn't cost a reload.
+    pub fn rebuild(&self, settings: &Settings, data_dir: &Path) -> AppResult<Self> {
+        let mut next = Self::build(settings, data_dir)?;
+        if self.stt.id() == settings.engines.stt {
+            next.stt = self.stt.clone();
+        }
+        Ok(next)
     }
 
     pub fn ids(&self) -> EngineIds {
@@ -60,12 +71,10 @@ fn build_llm(id: &str, settings: &Settings) -> AppResult<Arc<dyn LlmProvider>> {
     }
 }
 
-fn build_stt(id: &str, settings: &Settings, data_dir: &Path) -> AppResult<Arc<dyn SttEngine>> {
+fn build_stt(id: &str, data_dir: &Path) -> AppResult<Arc<dyn SttEngine>> {
     match id {
-        "whisper" => Ok(Arc::new(WhisperStt::new(
-            data_dir,
-            &settings.stt.whisper_model,
-        ))),
+        // The model is picked per call (per language), not here.
+        "whisper" => Ok(Arc::new(WhisperStt::new(data_dir))),
         "stub" => Ok(Arc::new(StubStt)),
         other => Err(unknown("STT engine", other)),
     }
@@ -126,6 +135,18 @@ mod tests {
             Engines::build(&s, Path::new("/tmp")).unwrap().ids().stt,
             "whisper"
         );
+    }
+
+    #[test]
+    fn rebuild_keeps_the_stt_engine_when_its_id_is_unchanged() {
+        let s = with_ids("stub", "whisper", "stub");
+        let first = Engines::build(&s, Path::new("/tmp")).unwrap();
+        let same = first.rebuild(&s, Path::new("/tmp")).unwrap();
+        assert!(Arc::ptr_eq(&first.stt, &same.stt));
+        let changed = first
+            .rebuild(&with_ids("stub", "stub", "stub"), Path::new("/tmp"))
+            .unwrap();
+        assert_eq!(changed.ids().stt, "stub");
     }
 
     #[test]
