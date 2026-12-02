@@ -465,14 +465,19 @@ mod tests {
         );
     }
 
-    /// Lists voices and speaks one sentence per language with a real key:
-    /// `YAPPA_GOOGLE_TTS_KEY=… cargo test live_google_tts -- --ignored --nocapture`
+    /// Lists voices and speaks one sentence per language with a real key,
+    /// from `YAPPA_GOOGLE_TTS_KEY` or else the one saved in Settings (macOS
+    /// may ask to let the test binary read the keychain):
+    /// `cargo test live_google_tts -- --ignored --nocapture`
     /// With `YAPPA_WHISPER_MODEL` set too, it transcribes each clip back.
     #[tokio::test]
     #[ignore]
     async fn live_google_tts() {
-        let key = std::env::var("YAPPA_GOOGLE_TTS_KEY").expect("set YAPPA_GOOGLE_TTS_KEY");
-        let tts = GoogleTts::new(KeySource::Fixed(key)).unwrap();
+        let key = match std::env::var("YAPPA_GOOGLE_TTS_KEY") {
+            Ok(k) => KeySource::Fixed(k),
+            Err(_) => KeySource::Keychain,
+        };
+        let tts = GoogleTts::new(key).unwrap();
         let stt = std::env::var("YAPPA_WHISPER_MODEL")
             .ok()
             .map(|m| crate::stt::whisper::WhisperStt::from_path(std::path::PathBuf::from(m)));
