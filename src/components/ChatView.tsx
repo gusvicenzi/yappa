@@ -90,12 +90,14 @@ export function ChatView({
 
   useEffect(() => onBusyChange(phase !== "idle" && phase !== "listening"), [phase, onBusyChange]);
 
-  // Leaving the conversation (or the app re-rendering it) closes the mic.
+  // Leaving the conversation (another chat, or another screen) closes the mic
+  // and silences the tutor, including sentences of its reply still to come.
   useEffect(
     () => () => {
       if (phaseRef.current === "listening" || phaseRef.current === "recording") {
         void api.cancelRecording().catch(() => {});
       }
+      void api.stopPlayback().catch(() => {});
     },
     [],
   );
