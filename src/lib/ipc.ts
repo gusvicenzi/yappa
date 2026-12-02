@@ -361,6 +361,9 @@ export const api = {
   stopPlayback: () => invoke<void>("stop_playback"),
   /** Say a sample sentence in `voice` (null = engine default). */
   previewVoice: (voice: string | null) => invoke<void>("preview_voice", { voice }),
+  /** Say a tutor message again; `slow` = 0.75× speed, same pitch. Stops anything playing. */
+  replayMessage: (messageId: string, slow: boolean) =>
+    invoke<void>("replay_message", { messageId, slow }),
 
   /**
    * The speech model is checked against the session's language.

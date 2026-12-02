@@ -110,6 +110,16 @@ export function ChatView({
     };
   }, []);
 
+  /** Replays per tutor message: even counts play at normal speed, odd ones slowly. */
+  const [replays, setReplays] = useState<Record<string, number>>({});
+  function replay(messageId: string) {
+    const count = replays[messageId] ?? 0;
+    setReplays((r) => ({ ...r, [messageId]: count + 1 }));
+    api
+      .replayMessage(messageId, count % 2 === 1)
+      .catch((e: unknown) => toast.error(errorMessage(e)));
+  }
+
   function stopSpeaking() {
     void api.stopPlayback();
     setSpeaking(false);
@@ -323,7 +333,14 @@ export function ChatView({
               </p>
             )}
             {messages.map((m) => (
-              <Bubble key={m.id} role={m.role} text={m.text} words={words[m.id]} />
+              <Bubble
+                key={m.id}
+                role={m.role}
+                text={m.text}
+                words={words[m.id]}
+                onReplay={m.role === "tutor" && !busy ? () => replay(m.id) : undefined}
+                nextReplaySlow={(replays[m.id] ?? 0) % 2 === 1}
+              />
             ))}
             {phase === "recording" && <StatusBubble mine text="Listening…" />}
             {phase === "listening" && !speaking && (
@@ -389,15 +406,20 @@ function Bubble({
   text,
   words,
   pending,
+  onReplay,
+  nextReplaySlow,
 }: {
   role: string;
   text: string;
   words?: WordView[];
   pending?: boolean;
+  /** Shown as a small replay button next to the bubble when set. */
+  onReplay?: () => void;
+  nextReplaySlow?: boolean;
 }) {
   const mine = role === "user";
   return (
-    <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+    <div className={`flex items-end gap-1.5 ${mine ? "justify-end" : "justify-start"}`}>
       <div
         className={`max-w-[80%] rounded-2xl px-4 py-2 text-[15px] leading-relaxed whitespace-pre-wrap ${
           mine ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-900"
@@ -411,6 +433,26 @@ function Bubble({
           text
         )}
       </div>
+      {onReplay && (
+        <button
+          type="button"
+          onClick={onReplay}
+          aria-label={nextReplaySlow ? "Replay slowly" : "Replay"}
+          className="mb-1 flex h-7 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2 text-xs text-slate-500 hover:bg-slate-50 hover:text-indigo-600"
+        >
+          <svg aria-hidden viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
+            <path d="M10 3.5 5.5 7H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2.5l4.5 3.5V3.5Z" />
+            <path
+              d="M13.5 7a4 4 0 0 1 0 6M15.5 5a7 7 0 0 1 0 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+          {nextReplaySlow && <span>0.75×</span>}
+        </button>
+      )}
     </div>
   );
 }

@@ -10,8 +10,8 @@ use crate::error::{AppError, AppResult};
 use crate::settings::Settings;
 use crate::state::AppState;
 use crate::tts::TtsOptions;
-use crate::tutor::language;
 use crate::tutor::speech::{ErrorCallback, SentenceSink, SpeechTurn};
+use crate::tutor::{language, replay};
 
 /// Payload of the global `tts://error` event.
 #[derive(Clone, Serialize)]
@@ -73,6 +73,33 @@ pub async fn preview_voice(
     let turn = state.speaker.begin_turn(tts, opts, emit_errors(&app));
     turn.say(pack.voice_sample);
     // Dropping `turn` here only closes the queue; the sample still plays.
+    Ok(())
+}
+
+/// Say a tutor message again, at normal speed or (`slow`) at
+/// `replay::SLOW_SPEED`. Stops anything playing. Logic: `tutor::replay`.
+#[tauri::command]
+pub async fn replay_message(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    message_id: String,
+    slow: bool,
+) -> AppResult<()> {
+    let sentences = replay::sentences(&state.db, &message_id).await?;
+    let settings = crate::settings::load(&state.db).await?;
+    let tts = state.engines().tts;
+    let plan = replay::plan(
+        &tts.capabilities(),
+        settings.tts.voice.clone(),
+        settings.tts.speed,
+        slow,
+    );
+    let turn = state
+        .speaker
+        .begin_turn_at_tempo(tts, plan.opts, plan.tempo, emit_errors(&app));
+    for sentence in &sentences {
+        turn.say(sentence);
+    }
     Ok(())
 }
 

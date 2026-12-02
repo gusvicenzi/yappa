@@ -106,6 +106,14 @@ pub async fn append(pool: &SqlitePool, m: NewMessage<'_>) -> AppResult<Message> 
     Ok(msg)
 }
 
+pub async fn get(pool: &SqlitePool, id: &str) -> AppResult<Message> {
+    sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("message {id}")))
+}
+
 /// All messages of a session in conversation order.
 pub async fn list(pool: &SqlitePool, session_id: &str) -> AppResult<Vec<Message>> {
     let rows =

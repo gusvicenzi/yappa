@@ -131,6 +131,7 @@ pub fn run() {
             commands::voice::stop_playback,
             commands::speech::get_tts_info,
             commands::speech::preview_voice,
+            commands::speech::replay_message,
             commands::chat::send_text_message,
             commands::models::list_models,
             commands::models::get_models_overview,

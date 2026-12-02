@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::audio::playback::Playback;
+use crate::audio::stretch::time_stretch;
 use crate::error::AppError;
 use crate::tts::{TtsEngine, TtsOptions};
 use crate::tutor::sanitize;
@@ -61,6 +62,19 @@ impl Speaker {
         opts: TtsOptions,
         on_error: ErrorCallback,
     ) -> SpeechTurn {
+        self.begin_turn_at_tempo(tts, opts, 1.0, on_error)
+    }
+
+    /// Like `begin_turn`, but every synthesized clip is time-stretched to
+    /// `tempo` (0.75 = slower, same pitch) before it plays. Used for slow
+    /// replays when the engine itself has no speed control.
+    pub fn begin_turn_at_tempo(
+        &self,
+        tts: Arc<dyn TtsEngine>,
+        opts: TtsOptions,
+        tempo: f32,
+        on_error: ErrorCallback,
+    ) -> SpeechTurn {
         self.stop();
         let cancel = CancellationToken::new();
         *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
@@ -70,8 +84,7 @@ impl Speaker {
         tokio::spawn(speak_worker(
             alive,
             rx,
-            tts,
-            opts,
+            Voice { tts, opts, tempo },
             self.playback.clone(),
             cancel,
             on_error,
@@ -136,15 +149,23 @@ impl SentenceSink for SpeechTurn {
     }
 }
 
+/// How a speech worker turns text into audio.
+struct Voice {
+    tts: Arc<dyn TtsEngine>,
+    opts: TtsOptions,
+    /// Time-stretch applied to each clip (1.0 = none).
+    tempo: f32,
+}
+
 async fn speak_worker(
     _alive: WorkerAlive,
     mut rx: mpsc::UnboundedReceiver<String>,
-    tts: Arc<dyn TtsEngine>,
-    opts: TtsOptions,
+    voice: Voice,
     playback: Arc<Playback>,
     cancel: CancellationToken,
     on_error: ErrorCallback,
 ) {
+    let Voice { tts, opts, tempo } = voice;
     loop {
         let sentence = tokio::select! {
             _ = cancel.cancelled() => return,
@@ -156,6 +177,19 @@ async fn speak_worker(
         let clip = tokio::select! {
             _ = cancel.cancelled() => return,
             clip = tts.synthesize(&sentence, &opts) => clip,
+        };
+        let clip = match clip {
+            // Stretching is plain CPU work, so it runs on the blocking pool
+            // (like Whisper) instead of stalling the async runtime.
+            Ok(clip) if tempo != 1.0 => {
+                tokio::task::spawn_blocking(move || time_stretch(&clip, tempo))
+                    .await
+                    .map_err(|e| AppError::Engine {
+                        engine: "time-stretch".into(),
+                        message: e.to_string(),
+                    })
+            }
+            other => other,
         };
         match clip {
             Ok(clip) if !cancel.is_cancelled() => {

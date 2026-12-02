@@ -7,6 +7,7 @@ pub mod language;
 pub mod orchestrator;
 pub mod patterns;
 pub mod prompt;
+pub mod replay;
 pub mod sanitize;
 pub mod sentences;
 pub mod speech;

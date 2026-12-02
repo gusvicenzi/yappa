@@ -42,8 +42,8 @@ src-tauri/
     llm/       mod.rs (trait + types) ollama.rs stub.rs
     stt/       mod.rs whisper.rs stub.rs
     tts/       mod.rs ollama.rs stub.rs
-    audio/     mod.rs capture.rs playback.rs resample.rs
-    tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs
+    audio/     mod.rs capture.rs playback.rs resample.rs stretch.rs
+    tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs replay.rs
     vad/       mod.rs (SpeechModel trait, VadMachine, Detector) silero.rs stub.rs
     models/    mod.rs registry.rs download.rs
     db/        mod.rs profiles.rs sessions.rs messages.rs analysis.rs progress.rs
@@ -274,6 +274,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
 | `start_recording(session_id, hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
 | `stop_playback` | interrupt TTS | – |
+| `replay_message(message_id, slow)` | re-speak a tutor message (stops anything playing). Tutor audio isn't stored, so it is re-synthesized. `slow` = 0.75×: the engine's own speed when `capabilities().speed`, otherwise a pitch-preserving WSOLA time-stretch of each clip (`audio/stretch.rs`, hand-written, no GPL). Logic in `tutor/replay.rs` | event `tts://state` |
 | `list_models` / `get_models_overview` / `download_model(id)` / `delete_model(id)` | model manager (overview: install dates + disk usage, M5.5) | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary(target_lang)` | M4 | – |
 | `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |
