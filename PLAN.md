@@ -88,7 +88,7 @@ Facts verified on 2026-12-01:
 - [x] **M5.2** Add a hands-free mode toggle: the VAD ends the turn automatically, and push-to-talk is still available.
 - [x] **M5.3** Barge-in: user speech detected during playback stops TTS and starts a new turn. Use a short hold-off and keep the mic open during playback. Echo is a risk, so recommend headphones and use a higher threshold during playback.
 - [x] **M5.4** 🔎 Add a hardware check (`sysinfo`: RAM, chip, cores) that maps to presets: Light (base.en + small LLM), Balanced (small.en), Quality (larger Whisper + bigger LLM). Show it in the first-run wizard.
-- [ ] **M5.5** Model manager page: list installed and available models with size, license, delete, and disk usage.
+- [x] **M5.5** Model manager page: list installed and available models with size, license, delete, and disk usage.
 - [ ] **M5.6** Polish: error toasts, an Ollama-not-running banner with a retry button, and empty states.
 
 **Try it:** turn on hands-free and have a conversation without touching anything. Talk over the tutor and it stops and listens.

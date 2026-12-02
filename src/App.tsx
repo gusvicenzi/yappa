@@ -2,10 +2,12 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
 import { CorrectionsPanel } from "./components/CorrectionsPanel";
+import { ModelsPage } from "./components/ModelsPage";
 import { ProgressPage } from "./components/ProgressPage";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
+import type { Page } from "./components/Sidebar";
 import {
   api,
   errorMessage,
@@ -24,8 +26,8 @@ function App() {
   const [activeModel, setActiveModel] = useState<string>("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  /** The main area shows the Progress page instead of a conversation. */
-  const [showProgress, setShowProgress] = useState(false);
+  /** A page shown in the main area instead of a conversation. */
+  const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refreshSessions = useCallback(() => {
@@ -72,7 +74,7 @@ function App() {
 
   async function newConversation() {
     setError(null);
-    setShowProgress(false);
+    setPage(null);
     try {
       // Reuse the current conversation if nothing has been said yet.
       const current = sessions.find((s) => s.id === active?.id);
@@ -92,7 +94,7 @@ function App() {
     const item = sessions.find((s) => s.id === id);
     if (!item) return;
     setError(null);
-    setShowProgress(false);
+    setPage(null);
     setActive({
       id: item.id,
       profileId: profile?.id ?? "",
@@ -115,8 +117,8 @@ function App() {
         onSelect={selectSession}
         onNew={() => void newConversation()}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenProgress={() => setShowProgress(true)}
-        progressActive={showProgress}
+        onOpenPage={setPage}
+        page={page}
         busy={busy}
       />
 
@@ -126,8 +128,10 @@ function App() {
             {error}
           </p>
         )}
-        {showProgress ? (
+        {page === "progress" ? (
           <ProgressPage />
+        ) : page === "models" && settings ? (
+          <ModelsPage settings={settings} />
         ) : active && !active.endedAt ? (
           <ChatView
             key={active.id}

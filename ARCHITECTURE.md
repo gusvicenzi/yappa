@@ -209,7 +209,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
 | `start_recording(hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
 | `stop_playback` | interrupt TTS | – |
-| `list_models` / `download_model(id)` / `delete_model(id)` | model manager | event `models://progress` |
+| `list_models` / `get_models_overview` / `download_model(id)` / `delete_model(id)` | model manager (overview: install dates + disk usage, M5.5) | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary` | M4 | – |
 | `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |
 
@@ -281,6 +281,12 @@ Refinement rationale:
 ```
 
 `models/registry.rs` is a static catalog. Each entry has an id, URL, size, sha256, license id/name/URL, and a short license summary. A download writes to a `*.part` file, streams progress events, verifies the sha256, then renames the file into place. Downloads are refused until the user accepts the license in the UI. Ollama-served models (the LLM and Phonon) are pulled by Ollama itself. The app shows the pull command or calls `/api/pull`, after showing the license.
+
+**Model manager page (M5.5, `ModelsPage.tsx`).** It opens from the sidebar next to Progress and has two parts:
+- **Yappa's catalog models**, grouped by kind. Each row shows size, license (expandable summary and URL), download date, and Download (license dialog first) or Delete (inline confirmation). Models Yappa currently relies on are marked "In use", and deleting one says what stops working: the selected Whisper model, or Silero while hands-free is on.
+- **The disk total**, from `get_models_overview`: the bytes actually under `<app_data_dir>/models`, so leftover `.part` files count too.
+
+Tutor models are listed read-only from Ollama (size, parameters, "In use"), with `ollama rm` for removal: Ollama owns those files.
 
 ## Licensing watch-list
 

@@ -24,6 +24,18 @@ pub struct ModelStatus {
     #[serde(flatten)]
     pub entry: CatalogEntry,
     pub installed: bool,
+    /// ISO time of the download, when installed.
+    pub installed_at: Option<String>,
+}
+
+/// Everything the model manager page shows (M5.5).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelsOverview {
+    pub models: Vec<ModelStatus>,
+    /// Bytes under `<data_dir>/models`, including unfinished downloads.
+    pub disk_bytes: u64,
+    pub models_dir: String,
 }
 
 pub fn model_path(data_dir: &Path, entry: &CatalogEntry) -> PathBuf {
@@ -55,13 +67,49 @@ pub async fn installed_path(
 pub async fn list(db: &SqlitePool, data_dir: &Path) -> AppResult<Vec<ModelStatus>> {
     let mut out = Vec::with_capacity(registry::CATALOG.len());
     for entry in registry::CATALOG {
-        let installed = installed_path(db, data_dir, entry.id).await?.is_some();
+        let installed_at: Option<String> =
+            sqlx::query_scalar("SELECT installed_at FROM installed_models WHERE id = ?")
+                .bind(entry.id)
+                .fetch_optional(db)
+                .await?;
+        // A row whose file went missing counts as not installed.
+        let installed_at = installed_at.filter(|_| model_path(data_dir, entry).is_file());
         out.push(ModelStatus {
             entry: entry.clone(),
-            installed,
+            installed: installed_at.is_some(),
+            installed_at,
         });
     }
     Ok(out)
+}
+
+pub async fn overview(db: &SqlitePool, data_dir: &Path) -> AppResult<ModelsOverview> {
+    let dir = data_dir.join("models");
+    let walk = dir.clone();
+    let disk_bytes = tokio::task::spawn_blocking(move || dir_size(&walk))
+        .await
+        .map_err(|e| AppError::Invalid(e.to_string()))?;
+    Ok(ModelsOverview {
+        models: list(db, data_dir).await?,
+        disk_bytes,
+        models_dir: dir.display().to_string(),
+    })
+}
+
+/// Total size of the files under `dir` (0 if it doesn't exist). Symlinks are
+/// not followed, so a link can't make us count something twice.
+fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Download and register a model. Refuses unless the user accepted the
@@ -157,6 +205,40 @@ mod tests {
 
         let err = install(&db, &dir, &client, "nope", true, |_| {}).await;
         assert_eq!(err.unwrap_err().kind(), "not_found");
+    }
+
+    #[tokio::test]
+    async fn overview_counts_files_and_install_dates() {
+        let db = connect_in_memory().await.unwrap();
+        let dir = std::env::temp_dir().join(format!("yappa-models-{}", crate::db::new_id()));
+        assert_eq!(overview(&db, &dir).await.unwrap().disk_bytes, 0);
+
+        // Fake an installed VAD model (10 bytes) and a partial download (5).
+        let entry = registry::find(crate::vad::SILERO_MODEL_ID).unwrap();
+        let path = model_path(&dir, entry);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        std::fs::create_dir_all(dir.join("models/stt")).unwrap();
+        std::fs::write(dir.join("models/stt/x.part"), [0u8; 5]).unwrap();
+        sqlx::query(
+            "INSERT INTO installed_models VALUES (?, 'vad', 'Silero', ?, 10, 'x', 'MIT', 't', '2026-01-02T00:00:00Z')",
+        )
+        .bind(entry.id)
+        .bind(path.display().to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let o = overview(&db, &dir).await.unwrap();
+        assert_eq!(o.disk_bytes, 15);
+        let vad = o.models.iter().find(|m| m.entry.id == entry.id).unwrap();
+        assert!(vad.installed);
+        assert_eq!(vad.installed_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+        assert!(o.models.iter().filter(|m| m.installed).count() == 1);
+
+        delete(&db, &dir, entry.id).await.unwrap();
+        assert_eq!(overview(&db, &dir).await.unwrap().disk_bytes, 5);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Downloads the 78 MB tiny model for real:

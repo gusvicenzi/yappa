@@ -130,6 +130,7 @@ pub fn run() {
             commands::speech::preview_voice,
             commands::chat::send_text_message,
             commands::models::list_models,
+            commands::models::get_models_overview,
             commands::models::download_model,
             commands::models::delete_model,
             commands::hardware::run_hardware_check,

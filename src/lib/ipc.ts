@@ -213,6 +213,16 @@ export interface ModelStatus {
   sha256: string;
   license: ModelLicense;
   installed: boolean;
+  /** ISO time of the download, when installed. */
+  installedAt: string | null;
+}
+
+/** Rust `models::ModelsOverview` (model manager page, M5.5). */
+export interface ModelsOverview {
+  models: ModelStatus[];
+  /** Bytes under the models folder, including unfinished downloads. */
+  diskBytes: number;
+  modelsDir: string;
 }
 
 export interface Voice {
@@ -299,6 +309,7 @@ export const api = {
   runHardwareCheck: () => invoke<HardwareCheck>("run_hardware_check"),
 
   listModels: () => invoke<ModelStatus[]>("list_models"),
+  getModelsOverview: () => invoke<ModelsOverview>("get_models_overview"),
   downloadModel: (id: string, acceptLicense: boolean) =>
     invoke<void>("download_model", { id, acceptLicense }),
   deleteModel: (id: string) => invoke<void>("delete_model", { id }),

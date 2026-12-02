@@ -2,7 +2,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{AppError, AppResult};
-use crate::models::{self, ModelStatus};
+use crate::models::{self, ModelStatus, ModelsOverview};
 use crate::state::AppState;
 
 /// Payload of the global `models://progress` event.
@@ -17,6 +17,12 @@ struct DownloadProgress<'a> {
 #[tauri::command]
 pub async fn list_models(state: State<'_, AppState>) -> AppResult<Vec<ModelStatus>> {
     models::list(&state.db, &state.data_dir).await
+}
+
+/// Catalog with install dates, plus disk usage (model manager page).
+#[tauri::command]
+pub async fn get_models_overview(state: State<'_, AppState>) -> AppResult<ModelsOverview> {
+    models::overview(&state.db, &state.data_dir).await
 }
 
 /// Download a model after the user accepted its license in the UI.

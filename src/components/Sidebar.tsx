@@ -1,14 +1,17 @@
 import type { SessionListItem } from "../lib/ipc";
 
+/** Pages the sidebar can open in the main area. */
+export type Page = "progress" | "models";
+
 interface Props {
   sessions: SessionListItem[];
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
   onOpenSettings: () => void;
-  onOpenProgress: () => void;
-  /** The Progress page is showing (no session is highlighted then). */
-  progressActive: boolean;
+  onOpenPage: (page: Page) => void;
+  /** The page showing, if any (no session is highlighted then). */
+  page: Page | null;
   busy: boolean;
 }
 
@@ -18,8 +21,8 @@ export function Sidebar({
   onSelect,
   onNew,
   onOpenSettings,
-  onOpenProgress,
-  progressActive,
+  onOpenPage,
+  page,
   busy,
 }: Props) {
   return (
@@ -44,16 +47,19 @@ export function Sidebar({
         >
           New conversation
         </button>
-        <button
-          type="button"
-          onClick={onOpenProgress}
-          disabled={busy}
-          className={`mt-2 w-full rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-50 ${
-            progressActive ? "bg-indigo-50 text-indigo-900" : "text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          Progress
-        </button>
+        {(["progress", "models"] as const).map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => onOpenPage(p)}
+            disabled={busy}
+            className={`mt-2 w-full rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-50 ${
+              page === p ? "bg-indigo-50 text-indigo-900" : "text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            {p === "progress" ? "Progress" : "Models"}
+          </button>
+        ))}
       </div>
 
       <nav className="flex-1 overflow-y-auto px-2 pb-4">
@@ -67,9 +73,7 @@ export function Sidebar({
                 type="button"
                 onClick={() => onSelect(s.id)}
                 className={`w-full rounded-md px-2 py-2 text-left text-sm ${
-                  s.id === activeId && !progressActive
-                    ? "bg-indigo-50 text-indigo-900"
-                    : "hover:bg-slate-100"
+                  s.id === activeId && !page ? "bg-indigo-50 text-indigo-900" : "hover:bg-slate-100"
                 }`}
               >
                 <span className="line-clamp-1 font-medium">
