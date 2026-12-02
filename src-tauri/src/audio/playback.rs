@@ -114,6 +114,23 @@ impl ThreadState {
     }
 }
 
+/// Open the default output device.
+///
+/// rodio's `open_default_sink` forces a fixed ~50 ms buffer, which CoreAudio
+/// rejects on some devices ("Error opening the stream with the OS"). So we
+/// first ask for the device's own default buffer size, and only then fall back
+/// to rodio's built-in strategy. (`Result` + `or_else` is like a promise
+/// `.catch()` chain: the second attempt only runs if the first fails.)
+fn open_sink() -> Result<rodio::MixerDeviceSink, rodio::DeviceSinkError> {
+    rodio::DeviceSinkBuilder::from_default_device()
+        .map(|b| b.with_buffer_size(rodio::cpal::BufferSize::Default))
+        .and_then(|b| b.open_stream())
+        .or_else(|first| {
+            tracing::debug!(error = %first, "default-buffer open failed, trying fallbacks");
+            rodio::DeviceSinkBuilder::open_default_sink()
+        })
+}
+
 fn playback_thread(rx: mpsc::Receiver<Cmd>, st: ThreadState) {
     // Opened on first use and kept for the app's lifetime.
     let mut sink: Option<rodio::MixerDeviceSink> = None;
@@ -126,7 +143,7 @@ fn playback_thread(rx: mpsc::Receiver<Cmd>, st: ThreadState) {
                     continue; // stopped before it reached us
                 }
                 if sink.is_none() {
-                    match rodio::DeviceSinkBuilder::open_default_sink() {
+                    match open_sink() {
                         Ok(mut s) => {
                             s.log_on_drop(false);
                             sink = Some(s);
