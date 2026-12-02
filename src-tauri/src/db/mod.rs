@@ -12,6 +12,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use crate::error::AppResult;
 
 pub mod analysis;
+#[allow(dead_code)] // repo defined ahead of use; wired into commands in M6.2
+pub mod learner_languages;
 pub mod messages;
 pub mod profiles;
 pub mod progress;
@@ -88,6 +90,7 @@ mod tests {
                 "corrections",
                 "error_patterns",
                 "installed_models",
+                "learner_languages",
                 "learner_profile",
                 "message_words",
                 "messages",
