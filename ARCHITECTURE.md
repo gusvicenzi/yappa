@@ -81,7 +81,8 @@ pub struct Word { text: String, start_ms: u32, end_ms: u32, confidence: f32 }
 pub trait TtsEngine: Send + Sync {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> TtsCapabilities;            // { speed: bool }
-    async fn voices(&self) -> Result<Vec<Voice>>;         // may hit the network (/api/show)
+    fn languages(&self) -> &[&str];                       // M6: ["en"], ["*"] for stubs
+    async fn voices(&self, lang: &str) -> Result<Vec<Voice>>; // M6: per language; may hit the network
     async fn synthesize(&self, text: &str, opts: &TtsOptions) -> Result<AudioClip>;
 }
 pub struct AudioClip { samples: Vec<f32>, sample_rate: u32 } // mono
@@ -91,11 +92,70 @@ pub struct AudioClip { samples: Vec<f32>, sample_rate: u32 } // mono
 - Each module has a `Stub*` implementation (it returns canned text, a silent clip, or a fixed transcript). M0 wires these in, and tests use them.
 - `EngineRegistry` (in `state.rs`) builds the active `Arc<dyn …>` for each kind from `Settings`, and rebuilds it when settings change.
 
-## Language-agnostic design
+## Languages (M6)
 
-- Every learner-facing row carries `target_lang` (BCP-47 such as `en`, `es`).
-- `tutor/language.rs` defines a `LanguagePack { code, display_name, whisper_model_suffix, sentence_rules, default_voice }`. English is the only pack for now. Adding a language means adding a pack and a prompt variant. No schema change is needed.
-- The tutor prompt is a template with `{{target_language}}`, `{{native_language}}`, `{{cefr_level}}` placeholders. English-only Whisper models (`*.en`) are chosen only when `target_lang == "en"`.
+Target languages: English (`en`), Spanish (`es`), Brazilian Portuguese (`pt-BR`) and Italian (`it`). Everything language-specific lives in a `LanguagePack` (`tutor/language.rs`). Logic never names a language.
+
+**Codes.** `target_lang` is the pack code, a BCP-47 tag: a bare language where we teach one variety (`en`, `es`, `it`), or language plus region where varieties differ enough to need separate progress (`pt-BR`; a later `pt-PT` would be its own pack and its own sidebar section). Whisper takes only the primary subtag, so the pack carries `whisper_lang` ("pt"). Existing rows are all `en`, so no data changes.
+
+**`LanguagePack` fields.** It is a `Copy` struct of `&'static` data compiled into the binary, the Rust version of a frozen TS object literal.
+
+| Field | Example (pt-BR) | Shared or per language |
+|---|---|---|
+| `code`, `whisper_lang` | `pt-BR`, `pt` | per language |
+| `name` / `prompt_name` / `native_name` | Portuguese / Brazilian Portuguese / Português | per language |
+| `flag` | `br` (SVG asset key) | per language |
+| `abbreviations` (splitter) | `sr sra dr dra prof etc pág av p.ex` | per language; the splitter logic is shared |
+| `voice_sample` | "Oi! Eu sou sua professora de português…" | per language |
+| `tutor_notes` | "Use Brazilian Portuguese: você…" | per language, empty for English |
+| `common_patterns` | `SHARED_PATTERNS` + `ser_estar`, `preposition_contractions`, … | shared core plus per language |
+| `analysis_example` | one worked JSON example | per language; it must use its own keys (tested) |
+| `preferred_tts`, `system_voice_locales` | `system`, `["pt-BR"]` | per language |
+
+`SHARED_PATTERNS` holds the keys that mean the same thing in every language: `verb_tense`, `verb_conjugation`, `word_order`, `prepositions`, `word_choice`, `collocation`, `pronouns`, `gender_agreement`, `number_agreement`, `articles`. The UI treats them alike, and their descriptions are generic. Language-specific keys add what only that language has: `ser_estar`, `por_para`, `personal_a` and `gustar_verbs` (es); `preposition_contractions` and `personal_infinitive` (pt); `articulated_prepositions`, `auxiliary_essere_avere` and `ci_ne_pronouns` (it); `third_person_s` and `phrasal_verbs` (en). Keys are English snake_case ids (`normalize_key` is ASCII-only on purpose), and descriptions are English because the UI is English. Rows are keyed by `(profile_id, target_lang, key)`, so `articles` in Spanish and Italian never mix.
+
+Rust note: Rust can't concatenate two `const` slices, so `LanguagePack::patterns()` returns an iterator that chains `SHARED_PATTERNS` with the pack's own list, like `[...shared, ...own]` evaluated lazily.
+
+**Prompts.** There is one template per prompt with per-language fragments, not a prompt file per language. The rules (plain text, 1–3 sentences, end with a question, no corrections) are the same for every language and are the part most worth keeping in one place. Small local models follow English instructions at least as well as translated ones; in our test both local models answered in the target language without being told twice. Languages differ only in a few things:
+- `{{target_language}}` uses `prompt_name`, so it says "Brazilian Portuguese", not "Portuguese".
+- A new `{{language_notes}}` line (`tutor_notes`) sets the variety and register. It is empty for English, so the English prompt stays byte-identical, which a snapshot test checks.
+- The explanation language (analysis explanations and the session summary) comes from the `analysis.explanationLanguage` setting, which the learner can change in Settings:
+  - `auto` (the default): the native language at A1–A2 when it is known, otherwise the target language.
+  - `native`: always the native language, falling back to the target language when the native language is unknown.
+  - `target`: always the target language.
+  A `{{explanation_language}}` placeholder replaces the hard-coded "Write it in {{target_language}}". Its vocabulary rules stop naming English-only ideas ("phrasal verbs" moves to the English pack's notes).
+- If a language ever needs truly different instructions, it gets `tutor_system_v2_<code>.md` and a pack field that picks it. That isn't needed today.
+
+**Speech recognition.** Whisper always gets `set_language(pack.whisper_lang)`. Auto-detect is never used, because accented learner speech is often detected as English. In our round trip even native-like TTS with an English accent came back as `en`. Model choice is per language (`stt.modelByLang`, with fallbacks; see M6.5). `.en` models are offered only for `en`. For other languages the presets use `whisper-small` (Light) and `whisper-large-v3-turbo-q5_0` (Balanced and Quality). The base multilingual model is offered but not recommended for es/pt/it: the Whisper paper's FLEURS results show the small models making several times more errors than large in these languages. `WhisperStt` keeps one loaded context and swaps when the model changes, so a learner switching languages pays one load (a second or two), not double RAM.
+
+**Speech synthesis.** `Engines.tts` is a `TtsRouter`: a `HashMap<engine id, Arc<dyn TtsEngine>>` (like a `Map<string, TtsEngine>`) plus `tts.engineByLang`. `synthesize` picks the engine from `TtsOptions.lang`. Engines declare `languages()`:
+- `OllamaTts` (Phonon 31M): `["en"]`.
+- `SystemTts` (macOS): the system voices' locales. It runs `/usr/bin/say` with `--data-format=LEI16@24000 -o <tmp.wav>` in `spawn_blocking`, then `hound` turns the file into an `AudioClip` at the same 24 kHz as Phonon. The text is passed as an argument after `--`, never through a shell. `say -r` sets words per minute, so `capabilities().speed` is true.
+
+Measured on this Mac: about 0.4 s per sentence, and Whisper large-v3-turbo transcribes the output with 0.96–0.99 confidence in the right language. Phonon reading Spanish, Portuguese and Italian scored 0.62–0.87, was detected as English, and garbled Italian. A spike can later move to in-process `AVSpeechSynthesizer` (`objc2-avf-audio`); forum reports say its buffer callback sometimes never fires.
+
+On Windows, M6 has no voice for es/pt/it: the router returns a clear error, and replies are text-only. WinRT `SpeechSynthesizer` is the planned path.
+
+**UI model.** Native language is global (`learner_profile.native_lang`). CEFR level is per language (`learner_languages`). The "active language" is `learner_profile.target_lang`: the section the learner last used, which Progress and Models follow. Sessions keep their own `target_lang` forever, so analysis, summaries and the splitter always use the session's language, even after the learner switches. The sidebar shows one collapsible section per learner language:
+
+```
+┌ Yappa ─────────── Settings ┐
+│ ▾ [ES] Spanish        B1 + │  ← active section (highlighted); + = new chat in Spanish
+│     Mi fin de semana  14:02│
+│     En el restaurante Nov 28│
+│ ▸ [GB] English        B2 + │  ← collapsed; click header = make active
+│ ▸ [BR] Português      A2 + │
+│ + Add a language           │
+│ ─────────────────────────  │
+│ Progress · Models          │
+└────────────────────────────┘
+```
+
+`[ES]` stands for the flag SVG. Flags are vendored SVGs from `flag-icons` (MIT), one React component per flag. Emoji flags don't render on Windows (they show "ES" letters). The language name is always shown next to the flag, because a flag stands for a country, not a language. Settings → "Your level" edits the active language's level.
+
+## Language-agnostic design (summary)
+
+- Every learner-facing row carries `target_lang`. Adding a language means adding a `LanguagePack`, its tests and a flag. A language never needs a schema change; M6 needed one only for per-language *levels* (migration 0002).
 
 ## Data flow: one voice turn (M3 end state)
 
@@ -186,7 +246,7 @@ Limits:
 | Balanced | 14–30 GiB | `whisper-small.en` | ≤ 9.5B |
 | Quality | ≥ 30 GiB | `whisper-medium.en` (1.5 GB) | ≤ 14.5B |
 
-Presets name English-only (`.en`) Whisper models because English is the only target language today. The catalog also has multilingual models: `whisper-base`, `whisper-small`, `whisper-large-v3-turbo-q5_0` (574 MB, the pick for other languages on Apple Silicon) and `whisper-large-v3-turbo`. Each catalog entry lists the languages it handles (`*` = any), and `start_recording` refuses a model that doesn't support the profile's `target_lang`. When a second language ships, the presets should pick a multilingual model for it.
+Presets name English-only (`.en`) Whisper models for English. From M6 each preset also has `whisper_multilingual` (Light `whisper-small`, Balanced and Quality `whisper-large-v3-turbo-q5_0`), used for the other languages. The catalog also has multilingual models: `whisper-base`, `whisper-small`, `whisper-large-v3-turbo-q5_0` (574 MB, the pick for other languages on Apple Silicon) and `whisper-large-v3-turbo`. Each catalog entry lists the languages it handles (`*` = any), and `start_recording` refuses a model that doesn't support the profile's `target_lang`. When a second language ships, the presets should pick a multilingual model for it.
 
 Without GPU speech (Whisper uses Metal only on Apple Silicon) or with fewer than 6 cores, the recommendation steps down one tier. The budget caps even Quality at a mid-sized model, because a conversation needs quick replies. Presets don't name Ollama tags, which change too often. Instead, `pick_llm` suggests the largest *installed* chat model (by Ollama's `parameter_size`) that fits the budget and is at least 1B. `run_hardware_check` returns the hardware, the recommendation, every preset with its suggestion, and `llmError` when Ollama can't be reached, so the wizard still works without Ollama.
 
@@ -215,6 +275,18 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `list_models` / `get_models_overview` / `download_model(id)` / `delete_model(id)` | model manager (overview: install dates + disk usage, M5.5) | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary` | M4 | – |
 | `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |
+| `list_languages` | supported packs: code, name, native name, flag (M6) | – |
+| `list_learner_languages` / `add_learner_language(lang, cefr)` / `update_learner_language(lang, cefr)` / `set_active_language(lang)` | per-language levels, active section (M6) | – |
+
+M6 signature changes: `start_session(target_lang)`, `get_progress_summary(target_lang)`, `get_tts_info(lang)`, `preview_voice(lang, voice)` and `start_recording(session_id, hands_free)`. `SessionListItem` gains `targetLang`. TS mirrors in `src/lib/ipc.ts`:
+
+```ts
+export interface LanguageInfo { code: string; name: string; nativeName: string; flag: string }
+export interface LearnerLanguage { targetLang: string; cefrLevel: CefrLevel; addedAt: string; lastUsedAt: string | null }
+// Profile.targetLang = active language; Profile.cefrLevel = that language's level (compat)
+// SessionListItem.targetLang: string
+// Settings.stt.modelByLang / tts.engineByLang / tts.voiceByLang: Record<string, string>
+```
 
 `TurnEvent` is a tagged enum: `Transcript{…}`, `TutorDelta{text}`, `TutorSentence{idx,text}`, `PlaybackStarted`, `PlaybackEnded`, `TurnDone{message_ids, latency_ms}`, `Error{…}`. It is serialized with `#[serde(tag = "type")]`, so on the TS side it is a discriminated union. TS types are hand-written in `src/lib/ipc.ts` for now (we could move to `specta` later).
 
@@ -255,6 +327,17 @@ installed_models★(id PK, kind CHECK(stt|tts|vad|llm), name, file_path, size_by
                   sha256, license_id, license_accepted_at, installed_at)
 ```
 
+### Migration 0002 (M6): per-language levels
+
+```sql
+learner_languages(profile_id FK, target_lang, cefr_level CHECK(A1..C2), added_at, last_used_at NULL,
+                  PRIMARY KEY (profile_id, target_lang))
+-- seeded: INSERT … SELECT id, target_lang, cefr_level, created_at, NULL FROM learner_profile
+CREATE INDEX idx_sessions_profile_lang_started ON sessions (profile_id, target_lang, started_at DESC);
+```
+
+Why a table instead of one profile per language: native language, display name and (later) preferences belong to the person. A level belongs to the person and a language, and so does the list of languages they study. `learner_profile.cefr_level` stays (migrations are append-only) but is no longer read. `learner_profile.target_lang` is reused to mean the active language.
+
 Indexes:
 - `messages(session_id, seq)` (covered by the UNIQUE constraint)
 - `corrections(message_id)`
@@ -271,7 +354,7 @@ Refinement rationale:
 - The UNIQUE keys make "upsert pattern / vocab" a single `INSERT … ON CONFLICT DO UPDATE`.
 - `installed_models` backs the download manager and records when the user accepted a license.
 
-**Settings storage.** The `Settings` struct is grouped into sections: `engines`, `llm`, `stt`, `tts`, `patterns`, `vad`, `setup`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
+**Settings storage.** The `Settings` struct is grouped into sections: `engines`, `llm`, `stt`, `tts`, `patterns`, `vad`, `setup`. Each section is stored as one row (`key = "llm"`, `value_json = {...}`) and has serde defaults, so new fields never break old rows. M6 adds maps keyed by language code (`stt.modelByLang`, `tts.engineByLang` and `tts.voiceByLang`) and an `analysis` section with `explanationLanguage` (`auto` | `native` | `target`, default `auto`). These are engine choices, so they live in settings. Facts about the learner (level) live in the DB. Secrets are never stored here. API keys (later) live in the OS keychain via `keyring`.
 
 ## Models on disk
 
@@ -303,4 +386,8 @@ Tutor models are listed read-only from Ollama (size, parameters, "In use"), with
 | `sysinfo` | MIT | OK |
 | ONNX Runtime (via `ort` 2.0.0-rc.15) | MIT | OK. `ort` downloads prebuilt binaries at build time and links them statically on macOS, so there is no dylib to bundle. |
 | Phonon `phonon` tag (31M English, via Ollama) | Apache-2.0 | Verified via `/api/show`. Not bundled. ⚠️ The `phonon:40m-*` tags are CC BY-NC 4.0 (non-commercial): don't default to them. |
+| Phonon `40m-*` / `multilingual` tags | CC BY-NC 4.0 | ⚠️ Non-commercial. Covers es/pt/fr/de, **not Italian**. Not used. |
+| macOS system voices (`say`, M6) | OS component | OK. Not bundled or linked; we run `/usr/bin/say`. Enhanced/Premium voices are downloaded by the user in System Settings. |
+| `flag-icons` SVGs (M6) | MIT | OK. A few SVGs vendored with the copyright notice. |
+| Supertonic 3 (not used) | OpenRAIL-M weights, MIT code | Use restrictions, and the vendor is reportedly winding down. Revisit later. |
 | Piper / Kokoro via sherpa-onnx | Apache/MIT models, **but phonemization uses espeak-ng (GPL-3)** | ⚠️ **Must be resolved before the Windows TTS milestone.** Options: a non-GPL G2P, a separate GPL process, or a dynamic-link analysis. |
