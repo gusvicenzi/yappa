@@ -134,6 +134,56 @@ pub const CATALOG: &[CatalogEntry] = &[
         sha256: "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
         license: WHISPER_LICENSE,
     },
+    // Multilingual Whisper models: same weights family, trained on ~100
+    // languages. Use these when the target language isn't English.
+    CatalogEntry {
+        id: "whisper-base",
+        kind: ModelKind::Stt,
+        name: "Whisper base (multilingual)",
+        description: "Fast, for any language. Less accurate than the English-only base model in English.",
+        languages: &["*"],
+        url: whisper_url!("ggml-base.bin"),
+        file_name: "ggml-base.bin",
+        size_bytes: 147_951_465,
+        sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        license: WHISPER_LICENSE,
+    },
+    CatalogEntry {
+        id: "whisper-small",
+        kind: ModelKind::Stt,
+        name: "Whisper small (multilingual)",
+        description: "Good accuracy for most languages. Slower to transcribe.",
+        languages: &["*"],
+        url: whisper_url!("ggml-small.bin"),
+        file_name: "ggml-small.bin",
+        size_bytes: 487_601_967,
+        sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        license: WHISPER_LICENSE,
+    },
+    CatalogEntry {
+        id: "whisper-large-v3-turbo-q5_0",
+        kind: ModelKind::Stt,
+        name: "Whisper large v3 turbo, compressed (multilingual)",
+        description: "Near top accuracy in any language at a third of the size. Recommended on Apple Silicon.",
+        languages: &["*"],
+        url: whisper_url!("ggml-large-v3-turbo-q5_0.bin"),
+        file_name: "ggml-large-v3-turbo-q5_0.bin",
+        size_bytes: 574_041_195,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        license: WHISPER_LICENSE,
+    },
+    CatalogEntry {
+        id: "whisper-large-v3-turbo",
+        kind: ModelKind::Stt,
+        name: "Whisper large v3 turbo (multilingual)",
+        description: "Most accurate in any language. Needs a fast computer with plenty of memory.",
+        languages: &["*"],
+        url: whisper_url!("ggml-large-v3-turbo.bin"),
+        file_name: "ggml-large-v3-turbo.bin",
+        size_bytes: 1_624_555_275,
+        sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        license: WHISPER_LICENSE,
+    },
     CatalogEntry {
         id: crate::vad::SILERO_MODEL_ID,
         kind: ModelKind::Vad,
@@ -156,6 +206,13 @@ pub fn find(id: &str) -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|e| e.id == id)
 }
 
+impl CatalogEntry {
+    /// Can this model handle `lang` (a BCP-47 code such as "en")?
+    pub fn supports(&self, lang: &str) -> bool {
+        self.languages.iter().any(|l| *l == "*" || *l == lang)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,7 +232,18 @@ mod tests {
             assert_eq!(find(e.id).map(|f| f.id), Some(e.id));
         }
         let mut ids: Vec<_> = CATALOG.iter().map(|e| e.id).collect();
+        ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), CATALOG.len(), "ids must be unique");
+    }
+
+    #[test]
+    fn english_only_models_reject_other_languages() {
+        let en = find("whisper-base.en").unwrap();
+        assert!(en.supports("en"));
+        assert!(!en.supports("es"));
+        let multi = find("whisper-large-v3-turbo-q5_0").unwrap();
+        assert!(multi.supports("en"));
+        assert!(multi.supports("es"));
     }
 }
