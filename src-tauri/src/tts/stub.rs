@@ -2,24 +2,34 @@
 
 use async_trait::async_trait;
 
-use super::{AudioClip, TtsCapabilities, TtsEngine, TtsOptions, Voice};
+use super::{ANY_LANGUAGE, AudioClip, TtsCapabilities, TtsEngine, TtsOptions, Voice};
 use crate::error::AppResult;
 
 pub struct StubTts;
+
+pub const ID: &str = "stub";
 
 const SAMPLE_RATE: u32 = 24_000;
 
 #[async_trait]
 impl TtsEngine for StubTts {
     fn id(&self) -> &'static str {
-        "stub"
+        ID
+    }
+
+    fn name(&self) -> &'static str {
+        "Silent (test)"
     }
 
     fn capabilities(&self) -> TtsCapabilities {
         TtsCapabilities { speed: false }
     }
 
-    async fn voices(&self) -> AppResult<Vec<Voice>> {
+    fn languages(&self) -> &'static [&'static str] {
+        &[ANY_LANGUAGE]
+    }
+
+    async fn voices(&self, _lang: &str) -> AppResult<Vec<Voice>> {
         Ok(vec![Voice {
             id: "silent".into(),
             name: "Silent".into(),

@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::llm::{LlmProvider, ollama::OllamaProvider, stub::StubLlm};
 use crate::settings::Settings;
 use crate::stt::{SttEngine, stub::StubStt, whisper::WhisperStt};
-use crate::tts::{TtsEngine, ollama::OllamaTts, stub::StubTts};
+use crate::tts::{TtsEngine, ollama::OllamaTts, router::TtsRouter, stub::StubTts};
 
 /// Which implementation to use for each engine kind (stored in settings).
 /// `Default` lives in `settings.rs`, next to the other setting defaults.
@@ -29,7 +29,11 @@ pub struct EngineIds {
 pub struct Engines {
     pub llm: Arc<dyn LlmProvider>,
     pub stt: Arc<dyn SttEngine>,
-    pub tts: Arc<dyn TtsEngine>,
+    /// Picks the voice engine per language (M6.6).
+    pub tts: Arc<TtsRouter>,
+    /// `engines.tts`: "stub" sends every language to the stub; any other
+    /// value means "route per language".
+    tts_id: String,
 }
 
 impl Engines {
@@ -39,7 +43,8 @@ impl Engines {
         Ok(Self {
             llm: build_llm(&ids.llm, settings)?,
             stt: build_stt(&ids.stt, data_dir)?,
-            tts: build_tts(&ids.tts, settings)?,
+            tts: Arc::new(build_tts(&ids.tts, settings)?),
+            tts_id: ids.tts.clone(),
         })
     }
 
@@ -58,7 +63,7 @@ impl Engines {
         EngineIds {
             llm: self.llm.id().into(),
             stt: self.stt.id().into(),
-            tts: self.tts.id().into(),
+            tts: self.tts_id.clone(),
         }
     }
 }
@@ -80,13 +85,17 @@ fn build_stt(id: &str, data_dir: &Path) -> AppResult<Arc<dyn SttEngine>> {
     }
 }
 
-fn build_tts(id: &str, settings: &Settings) -> AppResult<Arc<dyn TtsEngine>> {
+fn build_tts(id: &str, settings: &Settings) -> AppResult<TtsRouter> {
     match id {
-        "ollama" => Ok(Arc::new(OllamaTts::new(
-            &settings.llm.ollama_url,
-            &settings.tts.ollama_model,
-        )?)),
-        "stub" => Ok(Arc::new(StubTts)),
+        "ollama" => {
+            // Every engine this machine has; the router picks per language.
+            let engines: Vec<Arc<dyn TtsEngine>> = vec![Arc::new(OllamaTts::new(
+                &settings.llm.ollama_url,
+                &settings.tts.ollama_model,
+            )?)];
+            Ok(TtsRouter::new(engines, settings.tts.engine_by_lang.clone()))
+        }
+        "stub" => Ok(TtsRouter::only(Arc::new(StubTts))),
         other => Err(unknown("TTS engine", other)),
     }
 }

@@ -1,6 +1,7 @@
 //! Text-to-speech engines behind the `TtsEngine` trait.
 
 pub mod ollama;
+pub mod router;
 pub mod stub;
 
 use async_trait::async_trait;
@@ -14,6 +15,9 @@ pub struct Voice {
     pub name: String,
 }
 
+/// `TtsEngine::languages()` value for an engine that speaks anything (the stub).
+pub const ANY_LANGUAGE: &str = "*";
+
 /// What an engine supports. The UI only shows controls that are supported
 /// (e.g. Ollama's Phonon has no speed control, so the slider is hidden).
 #[derive(Debug, Clone, Serialize)]
@@ -23,6 +27,9 @@ pub struct TtsCapabilities {
 
 #[derive(Debug, Clone)]
 pub struct TtsOptions {
+    /// The language being spoken (a `LanguagePack` code, e.g. "pt-BR").
+    #[allow(dead_code)] // read by engines that speak several languages (SystemTts, M6.7)
+    pub lang: String,
     pub voice: Option<String>,
     /// 1.0 = normal. Ignored unless `capabilities().speed` is true.
     #[allow(dead_code)] // read by engines with speed control (Kokoro/Piper, later)
@@ -32,6 +39,7 @@ pub struct TtsOptions {
 impl Default for TtsOptions {
     fn default() -> Self {
         Self {
+            lang: "en".into(),
             voice: None,
             speed: 1.0,
         }
@@ -54,8 +62,20 @@ impl AudioClip {
 #[async_trait]
 pub trait TtsEngine: Send + Sync {
     fn id(&self) -> &'static str;
+    /// Name shown in Settings ("Phonon (Ollama)").
+    fn name(&self) -> &'static str;
     fn capabilities(&self) -> TtsCapabilities;
-    /// Voices the engine offers right now (may need a network call).
-    async fn voices(&self) -> AppResult<Vec<Voice>>;
+    /// Language codes this engine can speak (`ANY_LANGUAGE` = all).
+    fn languages(&self) -> &'static [&'static str];
+    /// Voices for `lang` the engine offers right now (may need a network call).
+    async fn voices(&self, lang: &str) -> AppResult<Vec<Voice>>;
     async fn synthesize(&self, text: &str, opts: &TtsOptions) -> AppResult<AudioClip>;
+
+    /// Rust note: a trait method with a body is a default implementation;
+    /// engines get it for free, like a method on a TS base class.
+    fn speaks(&self, lang: &str) -> bool {
+        self.languages()
+            .iter()
+            .any(|l| *l == ANY_LANGUAGE || *l == lang)
+    }
 }

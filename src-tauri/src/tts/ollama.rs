@@ -111,11 +111,21 @@ impl TtsEngine for OllamaTts {
         ID
     }
 
+    fn name(&self) -> &'static str {
+        "Phonon (Ollama)"
+    }
+
     fn capabilities(&self) -> TtsCapabilities {
         TtsCapabilities { speed: false }
     }
 
-    async fn voices(&self) -> AppResult<Vec<Voice>> {
+    /// The Apache-2.0 `phonon` tag is English-only (the multilingual tags
+    /// are non-commercial, see PLAN M6).
+    fn languages(&self) -> &'static [&'static str] {
+        &["en"]
+    }
+
+    async fn voices(&self, _lang: &str) -> AppResult<Vec<Voice>> {
         let resp = self
             .client
             .post(format!("{}/api/show", self.base_url))
@@ -252,7 +262,7 @@ mod tests {
     #[ignore]
     async fn live_ollama_tts() {
         let tts = OllamaTts::new("http://localhost:11434", DEFAULT_MODEL).unwrap();
-        let voices = tts.voices().await.unwrap();
+        let voices = tts.voices("en").await.unwrap();
         println!("voices: {voices:?}");
         let clip = tts
             .synthesize("Hello! How was your weekend?", &TtsOptions::default())

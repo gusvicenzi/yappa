@@ -170,7 +170,7 @@ pub async fn stop_recording(
     let settings = crate::settings::load(&state.db).await?;
     let session = sessions::get(&state.db, &session_id).await?;
     let (_, stt_model) = speech_model(&state, &settings, &session.target_lang).await?;
-    let speech = super::speech::begin_reply(&app, &state, &settings);
+    let speech = super::speech::begin_reply(&app, &state, &settings, &session.target_lang);
     let result = orchestrator::voice_turn(
         &state.db,
         engines.llm.as_ref(),

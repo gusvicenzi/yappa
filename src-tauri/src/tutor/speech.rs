@@ -262,10 +262,16 @@ pub(crate) mod tests {
             fn id(&self) -> &'static str {
                 "broken"
             }
+            fn name(&self) -> &'static str {
+                "Broken"
+            }
             fn capabilities(&self) -> TtsCapabilities {
                 TtsCapabilities { speed: false }
             }
-            async fn voices(&self) -> crate::error::AppResult<Vec<Voice>> {
+            fn languages(&self) -> &'static [&'static str] {
+                &["en"]
+            }
+            async fn voices(&self, _lang: &str) -> crate::error::AppResult<Vec<Voice>> {
                 Ok(vec![])
             }
             async fn synthesize(

@@ -105,6 +105,13 @@ pub struct TtsSettings {
     /// Ollama speech model (Phonon). Only the default `phonon` tag
     /// (31M English, Apache-2.0) is used: the 40M tags are non-commercial.
     pub ollama_model: String,
+    /// Engine per language (`tts::router`); unset = the pack's `preferred_tts`.
+    pub engine_by_lang: BTreeMap<String, String>,
+    /// Voice per language; unset = the engine's default voice.
+    pub voice_by_lang: BTreeMap<String, String>,
+    /// Pre-M6.6 single voice (always an English Phonon voice). `load` moves
+    /// it to `voice_by_lang["en"]`; it is read but never written back.
+    #[serde(skip_serializing)]
     pub voice: Option<String>,
     /// Only applied when the engine reports `capabilities().speed`.
     pub speed: f32,
@@ -115,6 +122,8 @@ impl Default for TtsSettings {
     fn default() -> Self {
         Self {
             ollama_model: crate::tts::ollama::DEFAULT_MODEL.into(),
+            engine_by_lang: BTreeMap::new(),
+            voice_by_lang: BTreeMap::new(),
             voice: None,
             speed: 1.0,
             auto_speak: true,
@@ -155,6 +164,9 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
     s.stt
         .model_by_lang
         .retain(|_, id| crate::models::registry::find(id).is_some());
+    if let Some(voice) = s.tts.voice.take() {
+        s.tts.voice_by_lang.entry("en".into()).or_insert(voice);
+    }
     Ok(s)
 }
 
@@ -227,6 +239,8 @@ mod tests {
         s.stt
             .model_by_lang
             .insert("es".into(), "whisper-small".into());
+        s.tts.engine_by_lang.insert("es".into(), "system".into());
+        s.tts.voice_by_lang.insert("es".into(), "Paulina".into());
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);
@@ -274,6 +288,28 @@ mod tests {
             s.stt.model_by_lang.into_iter().collect::<Vec<_>>(),
             [("it".to_string(), "whisper-small".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn the_old_single_voice_becomes_the_english_voice() {
+        let pool = db::connect_in_memory().await.unwrap();
+        sqlx::query("INSERT INTO settings VALUES ('tts', '{\"voice\":\"zoey\"}', '')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let s = load(&pool).await.unwrap();
+        assert_eq!(s.tts.voice, None);
+        assert_eq!(
+            s.tts.voice_by_lang.get("en").map(String::as_str),
+            Some("zoey")
+        );
+        // Saved without the old field, so it can't come back over a new pick.
+        save(&pool, &s).await.unwrap();
+        let json: String = sqlx::query_scalar("SELECT value_json FROM settings WHERE key = 'tts'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(!json.contains("\"voice\""), "{json}");
     }
 
     #[tokio::test]

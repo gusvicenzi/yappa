@@ -43,7 +43,6 @@ pub struct LanguagePack {
     pub analysis_example: &'static str,
     /// TTS engine id used when the learner hasn't picked one for this
     /// language ("ollama" = Phonon, "system" = OS voices).
-    #[allow(dead_code)] // read by the TTS router (M6.6)
     pub preferred_tts: &'static str,
     /// BCP-47 locales of the OS voices that suit this language.
     #[allow(dead_code)] // read by SystemTts (M6.7)

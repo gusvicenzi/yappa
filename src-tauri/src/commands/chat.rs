@@ -2,6 +2,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 
 use crate::db::messages::Message;
+use crate::db::sessions;
 use crate::error::AppResult;
 use crate::settings;
 use crate::state::AppState;
@@ -20,7 +21,9 @@ pub async fn send_text_message(
 ) -> AppResult<Message> {
     let llm = state.engines().llm;
     let settings = settings::load(&state.db).await?;
-    let speech = super::speech::begin_reply(&app, &state, &settings);
+    // The reply is spoken in the session's language, with that language's voice.
+    let session = sessions::get(&state.db, &session_id).await?;
+    let speech = super::speech::begin_reply(&app, &state, &settings, &session.target_lang);
     let result = orchestrator::text_turn(
         &state.db,
         llm.as_ref(),

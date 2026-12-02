@@ -81,10 +81,12 @@ pub struct Word { text: String, start_ms: u32, end_ms: u32, confidence: f32 }
 #[async_trait]
 pub trait TtsEngine: Send + Sync {
     fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;                       // "Phonon (Ollama)", for Settings
     fn capabilities(&self) -> TtsCapabilities;            // { speed: bool }
-    fn languages(&self) -> &[&str];                       // M6: ["en"], ["*"] for stubs
-    async fn voices(&self, lang: &str) -> Result<Vec<Voice>>; // M6: per language; may hit the network
-    async fn synthesize(&self, text: &str, opts: &TtsOptions) -> Result<AudioClip>;
+    fn languages(&self) -> &'static [&'static str];       // ["en"]; ["*"] for the stub
+    async fn voices(&self, lang: &str) -> Result<Vec<Voice>>; // per language; may hit the network
+    async fn synthesize(&self, text: &str, opts: &TtsOptions) -> Result<AudioClip>; // opts: lang, voice, speed
+    fn speaks(&self, lang: &str) -> bool { /* default: languages() has lang or "*" */ }
 }
 pub struct AudioClip { samples: Vec<f32>, sample_rate: u32 } // mono
 ```
@@ -131,7 +133,7 @@ The UI gets the supported packs from `list_languages` → `LanguageInfo { code, 
 
 **Speech recognition.** Whisper always gets `set_language(pack.whisper_lang)`. Auto-detect is never used, because accented learner speech is often detected as English. In our round trip even native-like TTS with an English accent came back as `en`. Model choice is per language: `stt::resolve_model(settings, pack, installed)` takes the language's own pick (`stt.modelByLang`), then the global `stt.whisperModel` if it handles the language, then the preset's `whisper_multilingual` if installed, then any installed multilingual model (largest first, so no download is needed), and finally the preset's model, which the learner is asked to download. A pick that can't handle the language or isn't in the catalog is skipped; no preset (wizard skipped) means Balanced. `start_recording` refuses with the model's name when the resolved model isn't downloaded, and `stop_recording` passes it to the engine. Settings → Speech recognition lists the learner's languages with their resolved model (`list_speech_models_by_lang`), an "Automatic"/per-model select and a download button; the global picker below it is the "Default model". `.en` models are offered only for `en`. For other languages the presets use `whisper-small` (Light) and `whisper-large-v3-turbo-q5_0` (Balanced and Quality). The base multilingual model is offered but not recommended for es/pt/it: the Whisper paper's FLEURS results show the small models making several times more errors than large in these languages. `WhisperStt` keeps one loaded context and swaps when the model changes, so a learner switching languages pays one load (a second or two), not double RAM. Settings saves keep the STT engine (`Engines::rebuild`) when its id is unchanged, so an unrelated change doesn't drop the loaded model.
 
-**Speech synthesis.** `Engines.tts` is a `TtsRouter`: a `HashMap<engine id, Arc<dyn TtsEngine>>` (like a `Map<string, TtsEngine>`) plus `tts.engineByLang`. `synthesize` picks the engine from `TtsOptions.lang`. Engines declare `languages()`:
+**Speech synthesis (M6.6, `tts/router.rs`).** `Engines.tts` is a `TtsRouter`: the engines available on this machine (a `Vec<Arc<dyn TtsEngine>>`) plus `tts.engineByLang`. `engine_for(pack)` returns the engine for a language: the learner's pick (`tts.engineByLang[lang]`), else the pack's `preferred_tts`. If that engine isn't available or doesn't speak the language, it returns an `Invalid` error ("No voice for Spanish yet: … Replies are shown as text."). `begin_reply` sends that error as `tts://error` and the reply stays text-only. `router::options(tts_settings, pack, engine)` builds the `TtsOptions` from `tts.voiceByLang[lang]` and `tts.speed` (the speed only applies when the engine supports it). Live replies use the session's language, replays use their message's session, and previews use the language picked in Settings. `engines.tts = "stub"` sends every language to `StubTts` (offline dev and tests). The old single `tts.voice` (always an English Phonon voice) is moved to `voiceByLang.en` on load and never written again. Settings → Tutor voice has one row per learner language: an engine select (only when more than one engine speaks it), a voice select, a preview button, and the reason when there's no voice. The speed slider shows when some language's engine supports speed. Engines declare `languages()`:
 - `OllamaTts` (Phonon 31M): `["en"]`.
 - `SystemTts` (macOS): the system voices' locales. It runs `/usr/bin/say` with `--data-format=LEI16@24000 -o <tmp.wav>` in `spawn_blocking`, then `hound` turns the file into an `AudioClip` at the same 24 kHz as Phonon. The text is passed as an argument after `--`, never through a shell. `say -r` sets words per minute, so `capabilities().speed` is true.
 

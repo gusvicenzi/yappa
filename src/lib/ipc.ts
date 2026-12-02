@@ -75,7 +75,16 @@ export interface Settings {
     /** The learner's model per target language (`{ es: "whisper-small" }`). */
     modelByLang: Record<string, string>;
   };
-  tts: { ollamaModel: string; voice: string | null; speed: number; autoSpeak: boolean };
+  tts: {
+    ollamaModel: string;
+    /** Voice engine per language; unset = the language's preferred engine. */
+    engineByLang: Record<string, string>;
+    /** Voice per language; unset = the engine's default voice. */
+    voiceByLang: Record<string, string>;
+    /** Only used by engines that support speed (`TtsInfo.speed`). */
+    speed: number;
+    autoSpeak: boolean;
+  };
   /** Rust `PatternRule`: clean turns before a pattern is improving/mastered. */
   patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
   /** Rust `vad::VadSettings` (voice activity detection, M5). */
@@ -296,13 +305,22 @@ export interface Voice {
   name: string;
 }
 
-/** The active TTS engine's options (Rust `TtsInfo`). */
+/** A voice engine that can speak a language (Rust `TtsEngineOption`). */
+export interface TtsEngineOption {
+  id: string;
+  name: string;
+}
+
+/** Voice options for one language (Rust `TtsInfo`). */
 export interface TtsInfo {
+  /** The engine this language uses; it may be unavailable (see `error`). */
   engine: string;
+  /** Engines that can speak this language on this computer. */
+  engines: TtsEngineOption[];
   /** Show the speed slider only when true. */
   speed: boolean;
   voices: Voice[];
-  /** Why voices couldn't be listed, e.g. the model isn't pulled yet. */
+  /** Why there's no voice: no engine for the language, or the model isn't pulled. */
   error: string | null;
 }
 
@@ -416,10 +434,11 @@ export const api = {
   getProgressSummary: (targetLang: string) =>
     invoke<ProgressSummary>("get_progress_summary", { targetLang }),
 
-  getTtsInfo: () => invoke<TtsInfo>("get_tts_info"),
+  getTtsInfo: (lang: string) => invoke<TtsInfo>("get_tts_info", { lang }),
   stopPlayback: () => invoke<void>("stop_playback"),
-  /** Say a sample sentence in `voice` (null = engine default). */
-  previewVoice: (voice: string | null) => invoke<void>("preview_voice", { voice }),
+  /** Say `lang`'s sample sentence in `voice` (null = engine default). */
+  previewVoice: (lang: string, voice: string | null) =>
+    invoke<void>("preview_voice", { lang, voice }),
   /** Say a tutor message again; `slow` = 0.75× speed, same pitch. Stops anything playing. */
   replayMessage: (messageId: string, slow: boolean) =>
     invoke<void>("replay_message", { messageId, slow }),
