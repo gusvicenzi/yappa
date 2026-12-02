@@ -205,6 +205,12 @@ UI: release  ──invoke(stop_recording, channel)──►
      error_patterns / topics / vocabulary / status=done (or failed)
      → event: analysis://ready { messageId, sessionId, status }
      The worker also runs once at startup to finish messages left pending.
+     Local Ollama serves one request at a time, so a stuck analysis would queue the
+     next tutor reply until its 120 s read timeout. Three guards stop that: every
+     request caps output with num_predict (tutor 400, summary 600, analysis 2048),
+     each analysis attempt has a 90 s deadline (not retried), and a new turn calls
+     AnalysisWorker::interrupt(), which drops the in-flight batch (still pending, so
+     it is redone after the turn).
 UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels the TTS worker (CancellationToken)
 ```
 

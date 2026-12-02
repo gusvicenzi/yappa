@@ -59,6 +59,7 @@ mod tests {
             model: "stub".into(),
             messages: vec![],
             temperature: None,
+            max_tokens: None,
         };
         let stream = StubLlm.chat_stream(req).await.unwrap();
         let text: String = stream

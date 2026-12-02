@@ -56,6 +56,10 @@ coreaudio-rs = { version = "0.14", default-features = false, features = ["audio_
 objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AUComponent", "AudioUnitProperties"] }
 
 
+[dev-dependencies]
+# `start_paused` tests: fake time for deadlines.
+tokio = { version = "1.54.1", features = ["test-util"] }
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1

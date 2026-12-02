@@ -19,6 +19,8 @@ pub async fn send_text_message(
     text: String,
     on_event: Channel<TurnEvent>,
 ) -> AppResult<Message> {
+    // The reply gets the local model first (see `AnalysisWorker::interrupt`).
+    state.analysis.interrupt();
     let llm = state.engines().llm;
     let settings = settings::load(&state.db).await?;
     // The reply is spoken in the session's language, with that language's voice.

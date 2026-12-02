@@ -104,6 +104,8 @@ struct ChatBody<'a> {
 struct ChatOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_predict: Option<u32>,
 }
 
 /// One NDJSON line. Content lines carry `message.content`; the last line has
@@ -265,6 +267,7 @@ impl OllamaProvider {
             format,
             options: ChatOptions {
                 temperature: req.temperature,
+                num_predict: req.max_tokens,
             },
         };
         let resp = self
@@ -366,13 +369,23 @@ mod tests {
             think: false,
             keep_alive: KEEP_ALIVE,
             format: None,
-            options: ChatOptions { temperature: None },
+            options: ChatOptions {
+                temperature: None,
+                num_predict: None,
+            },
         };
         let json = serde_json::to_value(&body).unwrap();
         assert_eq!(json["think"], false);
         assert!(json.get("format").is_none(), "no format unless asked");
         assert_eq!(json["messages"][0]["role"], "user");
         assert!(json["options"].get("temperature").is_none());
+        assert!(json["options"].get("num_predict").is_none());
+
+        let capped = ChatOptions {
+            temperature: Some(0.0),
+            num_predict: Some(2_048),
+        };
+        assert_eq!(serde_json::to_value(&capped).unwrap()["num_predict"], 2_048);
     }
 
     #[test]
@@ -413,6 +426,7 @@ mod tests {
                 content: "Reply with exactly: hello world".into(),
             }],
             temperature: Some(0.0),
+            max_tokens: None,
         };
         let deltas: Vec<_> = p.chat_stream(req).await.unwrap().collect().await;
         let text: String = deltas.into_iter().map(|d| d.unwrap().text).collect();
@@ -432,6 +446,7 @@ mod tests {
                 content: "Ollama is 22 years old. Return its age as JSON.".into(),
             }],
             temperature: Some(0.0),
+            max_tokens: None,
         };
         let schema = serde_json::json!({
             "type": "object",

@@ -30,6 +30,8 @@ pub const MAX_USER_TEXT: usize = 2_000;
 const HISTORY_LIMIT: usize = 30;
 
 const TEMPERATURE: f32 = 0.7;
+/// Tutor replies are 1–3 sentences (prompt v1); this only stops a runaway.
+const TUTOR_MAX_TOKENS: u32 = 400;
 
 /// Streamed to the UI during a turn (a tagged union on the TS side:
 /// `{ type: "tutorDelta", text: "..." }`).
@@ -201,6 +203,7 @@ async fn stream_reply(
             model: session.llm_model.clone(),
             messages: chat,
             temperature: Some(TEMPERATURE),
+            max_tokens: Some(TUTOR_MAX_TOKENS),
         })
         .await?;
     while let Some(delta) = stream.next().await {

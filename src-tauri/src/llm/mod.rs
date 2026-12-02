@@ -33,6 +33,10 @@ pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<ChatMessage>,
     pub temperature: Option<f32>,
+    /// Stop after this many tokens (Ollama's `num_predict`). A cap keeps a
+    /// runaway generation from holding the local model, which serves one
+    /// request at a time, so the tutor's next reply would wait behind it.
+    pub max_tokens: Option<u32>,
 }
 
 /// One streamed chunk of the model's reply.

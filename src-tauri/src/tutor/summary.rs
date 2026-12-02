@@ -80,6 +80,8 @@ pub async fn summarize_session(
             },
         ],
         temperature: Some(TEMPERATURE),
+        // MAX_SUMMARY_CHARS is ~300 tokens; leave room, but never run away.
+        max_tokens: Some(600),
     };
     let deltas: Vec<ChatDelta> = llm.chat_stream(req).await?.try_collect().await?;
     let raw: String = deltas.into_iter().map(|d| d.text).collect();

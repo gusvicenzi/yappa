@@ -21,6 +21,16 @@ pub const MAX_TOPICS: usize = 3;
 pub const MAX_VOCABULARY: usize = 20;
 /// Caps for `original` / `suggestion`; longer text is cut, not rejected.
 const MAX_SNIPPET_CHARS: usize = 300;
+
+/// Token cap for one analysis reply. A full one (8 corrections, topics and
+/// 20 words) is well under this; the cap only stops a runaway generation
+/// (e.g. a grammar-constrained model emitting whitespace forever).
+const ANALYSIS_MAX_TOKENS: u32 = 2_048;
+
+/// Longest one analysis attempt may take, including a cold model load. On
+/// a hung request, dropping it closes the connection, which frees the
+/// local model for the tutor's next reply.
+pub const ANALYSIS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
 const MAX_EXPLANATION_CHARS: usize = 400;
 const MAX_DESCRIPTION_CHARS: usize = 120;
 const MAX_KEY_CHARS: usize = 64;
@@ -471,6 +481,7 @@ pub fn analysis_request(
         ],
         // Deterministic: the same message should get the same verdict.
         temperature: Some(0.0),
+        max_tokens: Some(ANALYSIS_MAX_TOKENS),
     })
 }
 
@@ -487,7 +498,21 @@ pub async fn analyze(
     let schema = schema();
     let mut last_error = String::new();
     for attempt in 1..=2 {
-        match llm.chat_json(req.clone(), schema.clone()).await {
+        let reply = tokio::time::timeout(
+            ANALYSIS_DEADLINE,
+            llm.chat_json(req.clone(), schema.clone()),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(AppError::Engine {
+                engine: llm.id().into(),
+                message: format!(
+                    "the analysis took longer than {} s and was stopped",
+                    ANALYSIS_DEADLINE.as_secs()
+                ),
+            })
+        });
+        match reply {
             Ok(value) => {
                 let reply = value.to_string();
                 match parse(value, learner) {
@@ -937,6 +962,7 @@ mod tests {
                 content: SAID.into(),
             }],
             temperature: Some(0.0),
+            max_tokens: None,
         }
     }
 
@@ -961,6 +987,48 @@ mod tests {
         assert_eq!(retry.len(), 3, "original + bad reply + feedback");
         assert_eq!(retry[1].role, ChatRole::Assistant);
         assert!(retry[2].content.contains("severity"));
+    }
+
+    /// Never answers, like the hung Ollama request seen on 2026-12-02.
+    struct HangingLlm;
+
+    #[async_trait]
+    impl LlmProvider for HangingLlm {
+        fn id(&self) -> &'static str {
+            "hanging"
+        }
+        async fn list_models(&self) -> AppResult<Vec<ModelInfo>> {
+            Ok(vec![])
+        }
+        async fn chat_stream(&self, _req: ChatRequest) -> AppResult<ChatStream> {
+            unimplemented!()
+        }
+        async fn chat_json(&self, _req: ChatRequest, _schema: Value) -> AppResult<Value> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_model_is_given_up_on_after_the_deadline() {
+        let started = tokio::time::Instant::now();
+        let err = analyze(&HangingLlm, request(), &said()).await.unwrap_err();
+        assert_eq!(err.kind(), "engine");
+        assert!(err.to_string().contains("longer than"), "{err}");
+        assert_eq!(started.elapsed(), ANALYSIS_DEADLINE, "not retried");
+    }
+
+    #[test]
+    fn analysis_requests_are_capped() {
+        let req = analysis_request(
+            &profile("B1"),
+            "m",
+            &[],
+            None,
+            &LearnerText::typed("Hi"),
+            ExplanationLanguage::Auto,
+        )
+        .unwrap();
+        assert_eq!(req.max_tokens, Some(ANALYSIS_MAX_TOKENS));
     }
 
     #[tokio::test]

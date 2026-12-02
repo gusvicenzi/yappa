@@ -6,7 +6,11 @@
 //! analyzes all `pending` messages, oldest first, and reports each result.
 //! It is also nudged once at startup, which re-runs anything left `pending`
 //! when the app last quit. Analysis waits until the tutor's reply is done,
-//! so it doesn't compete with the reply stream for the local model.
+//! so it doesn't compete with the reply stream for the local model, and a
+//! new turn `interrupt()`s it: the local model serves one request at a time,
+//! so the tutor would otherwise wait behind it (a hung analysis once froze
+//! the chat for 2 minutes). An interrupted message stays `pending` and is
+//! redone at the next nudge.
 //!
 //! Like the orchestrator, this knows nothing about Tauri: engines come from a
 //! closure and results go out through a callback.
@@ -168,12 +172,22 @@ pub async fn process_pending(
 #[derive(Clone, Default)]
 pub struct AnalysisWorker {
     wake: Arc<Notify>,
+    pause: Arc<Notify>,
 }
 
 impl AnalysisWorker {
     /// Ask the worker to look for pending messages.
     pub fn nudge(&self) {
         self.wake.notify_one();
+    }
+
+    /// A turn is starting: drop the analysis or summary in progress (which
+    /// closes its request to the model). Nothing is lost: the message stays
+    /// `pending` until the next `nudge`. Does nothing while idle.
+    pub fn interrupt(&self) {
+        // `notify_waiters` only wakes a batch that's running now; unlike
+        // `notify_one`, it doesn't store a wake-up for the next batch.
+        self.pause.notify_waiters();
     }
 
     /// The worker loop, to be spawned by the caller (Tauri's runtime in the
@@ -196,21 +210,37 @@ impl AnalysisWorker {
         S: Fn(SummaryReady) + Send + Sync + 'static,
     {
         let wake = self.wake.clone();
+        let pause = self.pause.clone();
         self.nudge();
         async move {
             let mut failed_summaries = HashSet::new();
             loop {
                 wake.notified().await;
+                // Created before the batch starts, so an interrupt at any
+                // point during it counts.
+                let interrupted = pause.notified();
                 let provider = llm();
-                // Analyses first: a summary waits for its session's last one.
-                if let Err(e) = process_pending(&db, provider.as_ref(), &on_ready).await {
-                    tracing::error!(error = %e, "analysis worker error");
-                }
-                if let Err(e) =
-                    process_summaries(&db, provider.as_ref(), &mut failed_summaries, &on_summary)
-                        .await
-                {
-                    tracing::error!(error = %e, "summary worker error");
+                let batch = async {
+                    // Analyses first: a summary waits for its session's last one.
+                    if let Err(e) = process_pending(&db, provider.as_ref(), &on_ready).await {
+                        tracing::error!(error = %e, "analysis worker error");
+                    }
+                    if let Err(e) = process_summaries(
+                        &db,
+                        provider.as_ref(),
+                        &mut failed_summaries,
+                        &on_summary,
+                    )
+                    .await
+                    {
+                        tracing::error!(error = %e, "summary worker error");
+                    }
+                };
+                // Rust note: `select!` races the two futures and drops the
+                // loser, like `Promise.race` that also cancels the slower one.
+                tokio::select! {
+                    () = batch => {}
+                    () = interrupted => tracing::debug!("analysis paused: a turn started"),
                 }
             }
         }
@@ -370,6 +400,87 @@ mod tests {
         worker.nudge();
         let e = rx.recv().await.unwrap();
         assert_eq!(e.message_id, second);
+    }
+
+    /// Hangs on its first `chat_json` call, then answers like `FakeLlm`.
+    #[derive(Default)]
+    struct HangsOnceLlm {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl LlmProvider for HangsOnceLlm {
+        fn id(&self) -> &'static str {
+            "hangs-once"
+        }
+        async fn list_models(&self) -> AppResult<Vec<ModelInfo>> {
+            Ok(vec![])
+        }
+        async fn chat_stream(&self, _req: ChatRequest) -> AppResult<ChatStream> {
+            unimplemented!()
+        }
+        async fn chat_json(
+            &self,
+            req: ChatRequest,
+            schema: serde_json::Value,
+        ) -> AppResult<serde_json::Value> {
+            let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if call == 0 {
+                std::future::pending::<()>().await;
+            }
+            FakeLlm.chat_json(req, schema).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_interrupts_a_stuck_analysis_and_it_is_redone_later() {
+        let (pool, s) = sessions::tests::setup().await;
+        let id = pending_message(&pool, &s.id, "she don't").await;
+
+        let llm = Arc::new(HangsOnceLlm::default());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = AnalysisWorker::default();
+        let for_worker = llm.clone();
+        tokio::spawn(worker.run(
+            pool.clone(),
+            move || for_worker.clone() as Arc<dyn LlmProvider>,
+            move |e| {
+                let _ = tx.send(e);
+            },
+            |_| {},
+        ));
+        // Wait until the first analysis is stuck inside the model.
+        while llm.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        worker.interrupt(); // the learner's next turn starts
+        let m = messages::list(&pool, &s.id).await.unwrap().remove(0);
+        assert_eq!(m.analysis_status, AnalysisStatus::Pending, "kept for later");
+
+        worker.nudge(); // the turn finished
+        let e = rx.recv().await.unwrap();
+        assert_eq!((e.message_id, e.status), (id, AnalysisStatus::Done));
+        assert_eq!(llm.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn interrupting_an_idle_worker_does_nothing() {
+        let (pool, s) = sessions::tests::setup().await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = AnalysisWorker::default();
+        tokio::spawn(worker.run(
+            pool.clone(),
+            || Arc::new(FakeLlm) as Arc<dyn LlmProvider>,
+            move |e| {
+                let _ = tx.send(e);
+            },
+            |_| {},
+        ));
+        worker.interrupt();
+        let id = pending_message(&pool, &s.id, "she don't").await;
+        worker.nudge();
+        let e = rx.recv().await.unwrap();
+        assert_eq!(e.message_id, id, "no stored interrupt cancelled this batch");
     }
 
     /// Full pipeline against local Ollama: pending message → worker → DB rows.
