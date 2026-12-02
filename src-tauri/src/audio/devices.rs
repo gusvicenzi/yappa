@@ -82,6 +82,22 @@ pub fn is_bluetooth(device: &cpal::Device) -> bool {
     }
 }
 
+/// Does sound come out of the computer's own speakers (MacBook speakers,
+/// not headphones)? Then the built-in mic hears the tutor loudly, and
+/// there's no echo cancellation, so its voice would pass for the learner's.
+/// Only known on macOS; `false` elsewhere (and for external speakers, which
+/// we can't tell from headphones).
+pub fn output_is_built_in_speakers() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::default_output_is_built_in_speakers()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 fn device_err(message: impl Into<String>) -> AppError {
     AppError::Engine {
         engine: "microphone".into(),
@@ -103,10 +119,12 @@ mod macos {
 
     use objc2_core_audio::{
         AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
+        AudioObjectPropertyScope, kAudioDevicePropertyDataSource,
         kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeBluetooth,
-        kAudioDeviceTransportTypeBluetoothLE, kAudioHardwarePropertyTranslateUIDToDevice,
-        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
-        kAudioObjectUnknown,
+        kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
+        kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyTranslateUIDToDevice,
+        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, kAudioObjectUnknown,
     };
     use objc2_core_foundation::CFString;
 
@@ -115,15 +133,40 @@ mod macos {
         let Some(device) = device_for_uid(uid) else {
             return false;
         };
-        get_u32(device, kAudioDevicePropertyTransportType).is_some_and(|t| {
+        get_u32(device, kAudioDevicePropertyTransportType, GLOBAL).is_some_and(|t| {
             t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE
         })
     }
 
-    fn address(selector: u32) -> AudioObjectPropertyAddress {
+    const GLOBAL: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal;
+    /// Data source of the built-in output when headphones are plugged into
+    /// the jack (four-char code 'hdpn'; the speakers are 'ispk').
+    const HEADPHONES: u32 = u32::from_be_bytes(*b"hdpn");
+
+    pub fn default_output_is_built_in_speakers() -> bool {
+        let Some(device) = get_u32(
+            kAudioObjectSystemObject as AudioObjectID,
+            kAudioHardwarePropertyDefaultOutputDevice,
+            GLOBAL,
+        )
+        .filter(|d| *d != kAudioObjectUnknown) else {
+            return false;
+        };
+        let built_in = get_u32(device, kAudioDevicePropertyTransportType, GLOBAL)
+            == Some(kAudioDeviceTransportTypeBuiltIn);
+        // Built-in outputs without a data source (no jack) are speakers too.
+        let source = get_u32(
+            device,
+            kAudioDevicePropertyDataSource,
+            kAudioObjectPropertyScopeOutput,
+        );
+        built_in && source != Some(HEADPHONES)
+    }
+
+    fn address(selector: u32, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress {
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain,
         }
     }
@@ -133,7 +176,7 @@ mod macos {
         let uid_ref: *const CFString = &*cf_uid;
         let mut device: AudioObjectID = kAudioObjectUnknown;
         let mut size = size_of::<AudioObjectID>() as u32;
-        let addr = address(kAudioHardwarePropertyTranslateUIDToDevice);
+        let addr = address(kAudioHardwarePropertyTranslateUIDToDevice, GLOBAL);
         // SAFETY: the qualifier is a CFStringRef (kept alive by `cf_uid`) and
         // the output is one AudioObjectID, as documented for this property.
         let status = unsafe {
@@ -149,10 +192,14 @@ mod macos {
         (status == 0 && device != kAudioObjectUnknown).then_some(device)
     }
 
-    fn get_u32(object: AudioObjectID, selector: u32) -> Option<u32> {
+    fn get_u32(
+        object: AudioObjectID,
+        selector: u32,
+        scope: AudioObjectPropertyScope,
+    ) -> Option<u32> {
         let mut value: u32 = 0;
         let mut size = size_of::<u32>() as u32;
-        let addr = address(selector);
+        let addr = address(selector, scope);
         // SAFETY: the property is a UInt32 and `value` is one.
         let status = unsafe {
             AudioObjectGetPropertyData(
@@ -179,6 +226,14 @@ mod tests {
         for d in list_inputs().unwrap() {
             println!("{d:?}");
         }
+    }
+
+    /// `cargo test live_speakers -- --ignored --nocapture` (try with and
+    /// without headphones).
+    #[test]
+    #[ignore]
+    fn live_speakers() {
+        println!("built-in speakers: {}", output_is_built_in_speakers());
     }
 
     #[test]

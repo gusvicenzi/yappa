@@ -13,6 +13,7 @@ pub mod silero;
 pub mod stub;
 
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +103,45 @@ pub enum Listen {
     OverTutor,
     /// The tutor is talking and barge-in is off: everything is silence.
     Muted,
+}
+
+/// How long the tutor's voice still counts after playback ends: the output
+/// buffer, the room's reverb and the mic's own buffer all lag behind.
+pub const ECHO_TAIL: Duration = Duration::from_millis(500);
+
+/// Picks the `Listen` mode per chunk from whether the tutor is talking.
+#[derive(Debug)]
+pub struct ListenMode {
+    /// What to do while the tutor talks: `OverTutor` (barge-in) or `Muted`.
+    over_tutor: Listen,
+    last_tutor: Option<Instant>,
+}
+
+impl ListenMode {
+    /// `barge_in`: the setting. `open_speakers`: the tutor plays through the
+    /// computer's own speakers, so the mic hears it as clearly as the
+    /// learner. Without echo cancellation no threshold tells them apart, so
+    /// barge-in is off there.
+    pub fn new(barge_in: bool, open_speakers: bool) -> Self {
+        Self {
+            over_tutor: if barge_in && !open_speakers {
+                Listen::OverTutor
+            } else {
+                Listen::Muted
+            },
+            last_tutor: None,
+        }
+    }
+
+    pub fn next(&mut self, tutor_speaking: bool, now: Instant) -> Listen {
+        if tutor_speaking {
+            self.last_tutor = Some(now);
+        }
+        match self.last_tutor {
+            Some(t) if now.duration_since(t) < ECHO_TAIL => self.over_tutor,
+            _ => Listen::Normal,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -209,7 +249,7 @@ pub fn spawn_listener(
     device_rate: u32,
     cfg: VadSettings,
     chunks: mpsc::Receiver<Vec<f32>>,
-    mode: impl Fn() -> Listen + Send + 'static,
+    mut mode: impl FnMut() -> Listen + Send + 'static,
     mut on_event: impl FnMut(VadEvent) + Send + 'static,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
@@ -266,6 +306,29 @@ mod tests {
 
         let mut muted = VadMachine::new(&cfg);
         assert!(feed_as(&mut muted, 1.0, 100, Listen::Muted).is_empty());
+    }
+
+    #[test]
+    fn listen_mode_covers_the_echo_tail() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut m = ListenMode::new(true, false);
+        assert_eq!(m.next(false, ms(0)), Listen::Normal);
+        assert_eq!(m.next(true, ms(10)), Listen::OverTutor);
+        // Playback ended, but its echo is still in the room.
+        assert_eq!(m.next(false, ms(400)), Listen::OverTutor);
+        assert_eq!(m.next(false, ms(510)), Listen::Normal);
+    }
+
+    #[test]
+    fn open_speakers_or_no_barge_in_mute_the_tutor() {
+        let now = Instant::now();
+        assert_eq!(ListenMode::new(true, true).next(true, now), Listen::Muted);
+        assert_eq!(ListenMode::new(false, false).next(true, now), Listen::Muted);
+        assert_eq!(
+            ListenMode::new(false, true).next(false, now),
+            Listen::Normal
+        );
     }
 
     #[test]

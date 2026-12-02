@@ -19,7 +19,7 @@ use crate::stt::{self, ResolvedModel, whisper};
 use crate::tutor::language::{self, LanguagePack};
 use crate::tutor::orchestrator::{self, Transcriber, TurnEvent};
 use crate::tutor::speech::SentenceSink;
-use crate::vad::{self, Listen, VadEvent, silero::SileroVad};
+use crate::vad::{self, ListenMode, VadEvent, silero::SileroVad};
 
 /// Payload of the global `audio://level` event (mic meter).
 #[derive(Clone, Serialize)]
@@ -105,7 +105,13 @@ pub async fn start_recording(
         gate.clone(),
     )?;
     if let Some(path) = vad_model {
-        let barge_in = settings.vad.barge_in;
+        // Checked per recording, so plugging in headphones takes effect on
+        // the next turn.
+        let open_speakers = devices::output_is_built_in_speakers();
+        if hands_free && open_speakers && settings.vad.barge_in {
+            tracing::debug!("built-in speakers: ignoring the mic while the tutor talks");
+        }
+        let mut listen_mode = ListenMode::new(settings.vad.barge_in, open_speakers);
         let mode_app = app.clone();
         vad::spawn_listener(
             move || Ok(Box::new(SileroVad::load(&path)?) as Box<dyn vad::SpeechModel>),
@@ -113,15 +119,11 @@ pub async fn start_recording(
             settings.vad.clone(),
             chunks,
             // Hands-free keeps the mic open while the tutor talks; its own
-            // voice may leak back in, so either use the stricter barge-in
-            // rule or ignore the mic until it's done.
+            // voice leaks back in, so either use the stricter barge-in rule
+            // or ignore the mic until it's done (and its echo has died down).
             move || {
                 let tutor = hands_free && mode_app.state::<AppState>().speaker.is_speaking();
-                match (tutor, barge_in) {
-                    (false, _) => Listen::Normal,
-                    (true, true) => Listen::OverTutor,
-                    (true, false) => Listen::Muted,
-                }
+                listen_mode.next(tutor, std::time::Instant::now())
             },
             move |event| {
                 let speaking = event == VadEvent::SpeechStart;
