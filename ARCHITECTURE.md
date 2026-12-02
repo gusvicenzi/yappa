@@ -261,7 +261,7 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 
 **Barge-in (M5.3).** In hands-free mode the mic stays open while the tutor speaks. The listener checks the speaker for every chunk and chooses a `Listen` mode:
 - `Normal`: the tutor is silent.
-- `OverTutor`: the tutor is talking and `vad.bargeIn` is on (default). Speech must pass a stricter rule: probability ≥ `bargeInThreshold` (0.85, never laxer than the normal start) for the hold-off `bargeInMs` (400 ms), because echo from speakers usually scores lower and in shorter bursts.
+- `OverTutor`: the tutor is talking and `vad.bargeIn` is on (default). Speech must pass a stricter rule: probability ≥ `bargeInThreshold` (0.85, never laxer than the normal start) for the hold-off `bargeInMs` (320 ms since M7.5; 400 ms before, and installs that saved their vad settings keep it), because echo from speakers usually scores lower and in shorter bursts.
 - `Muted`: the tutor is talking and barge-in is off, **or** the output is the computer's own speakers (`devices::output_is_built_in_speakers`: the default output is CoreAudio transport `BuiltIn` and its data source isn't headphones, `hdpn`) **and** echo cancellation isn't running. Every frame counts as silence (the M5.2 behavior). On a MacBook, the built-in mic hears the speakers as clearly as the learner, and Silero scores clean TTS speech well above 0.85, so no threshold separates them without echo cancellation. This is checked per recording, so plugging in headphones takes effect on the next turn. `ListenMode::new(barge_in, open_speakers && !echo_cancelled)`.
 
 **Echo-cancelled hands-free (M7, macOS).** On built-in speakers, hands-free mode runs the mic and the tutor's voice through Apple's Voice Processing I/O unit (`audio/voice_io.rs`), which removes the tutor (and the rest of the Mac's own output) from the mic. Barge-in then works without headphones:
@@ -286,6 +286,20 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 `YAPPA_ECHO_HUMAN=1` tells a person to talk over the last 3 replies instead of playing the stand-in voice. Voice Processing I/O cancels **all** of the Mac's own output, not just its own stream, so a stand-in voice from the same speakers is erased too and can't measure talk-over on that path. The learner never comes out of the speakers, so that's the behavior we want.
 
 **Decision (M7.2): Voice Processing I/O (option A).** Both cancellers cut the echo from 13 false barge-ins to 0–1. The difference is double-talk: AEC3 suppressed the person along with the echo (one line missed, ~2.5 s for the others), while Voice Processing I/O caught all three, faster. It's also Apple's canceller, tuned for MacBook speakers and mics, and needs no new crates: `coreaudio-rs` and `objc2-audio-toolbox` are already in the tree via cpal. The costs: the tutor's audio must go through the same unit (`audio/voice_io.rs`), not rodio, while it's on, and macOS ducks other apps' audio while it runs (we ask for `AUVoiceIOOtherAudioDuckingLevel::Min`, macOS 14+). So it runs only in hands-free mode on built-in speakers, and push-to-talk keeps full-quality rodio playback. The AEC3 spike (sonora) was dropped and isn't a dependency. Windows will use its own system AEC (the `Communications` audio category) rather than a Rust port. With echo cancelled, the strict barge-in rule (0.85 for 400 ms) is what slows talk-over detection; M7.5 tunes it.
+
+**Tuning (M7.5).** Three hands-off voice-io runs put every remaining false barge-in in the same place: one ~0.5–1 s burst, 1.4–1.6 s into the **first** reply after the unit starts, while the canceller adapts to the room. None came later. So `voice_io::WARMUP` (2.5 s of tutor audio played through the unit) keeps the mic muted over the tutor until the canceller has settled (`VoiceIo::settling()` → `ListenMode::next_settling`). The learner is always heard when the tutor is quiet. The harness mirrors this (`Rig::warmup`) and prints a sweep of thresholds × hold-offs from one take, plus Whisper's transcript of each barge-in's 1 s pre-roll and the 2.5 s after it.
+
+| Voice-io, a person talking, warm-up on (2026-12-02) | Peak | False barge-ins (10 replies) | Talk-over (from the prompt, incl. reaction time) |
+|---|---|---|---|
+| 0.85 / 400 ms (old default) | 0.75 | 0 | 1696, 1184, 1824 ms |
+| **0.85 / 320 ms (new default)** | 0.75 | 0 | 1600, 1088, 1056 ms |
+| 0.85 / 256 ms | 0.75 | 0 | 1536, 1024, 992 ms |
+| any threshold 0.5–0.85 / 512 ms | 0.75 | 0 | ~1.8–2.9 s |
+
+- **Threshold:** after the warm-up the leftover echo never reached 0.75, so 0.5–0.85 all gave zero false barge-ins with the same latency. `bargeInThreshold` stays 0.85, the most margin for headphones and the warm-up's edge.
+- **Hold-off:** only the hold-off changes latency, and 512 ms and up miss the start of the line (more than 2 s). `bargeInMs` is now 320 ms, about 64 ms slower than 256 ms, but it still outlasts a single short echo blip. Minus a ~0.5–0.7 s reaction time, that's detection about 0.4–0.6 s after the learner starts talking, which meets the ~600 ms bar.
+- **Pre-roll:** all three transcripts held only the learner ("Wait, sorry, can I ask something?"), with none of the tutor's words, so the 1 s pre-roll stays.
+- **ECHO_TAIL:** 500 ms is kept. No false starts landed in any reply's tail.
 
 When `SpeechStart` fires while the tutor is speaking, the VAD thread calls `speaker.stop()` (TTS cancelled, queue cleared), arms the gate and emits `vad://state { speaking: true, bargeIn: true }`. The turn then continues like any hands-free turn. Echo is the main risk. On a Mac's built-in speakers it's cancelled (above). With headphones there is none. External speakers aren't detected or cancelled, so they're at the learner's risk, and Settings explains this.
 

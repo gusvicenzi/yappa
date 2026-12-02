@@ -72,7 +72,10 @@ impl Default for VadSettings {
             hands_free: false,
             barge_in: true,
             barge_in_threshold: 0.85,
-            barge_in_ms: 400,
+            // M7.5: with echo cancellation the leftover echo peaked at 0.75
+            // and never passed 0.85 after the warm-up, so the hold-off only
+            // costs latency; 320 ms keeps a margin over a single word.
+            barge_in_ms: 320,
         }
     }
 }
@@ -134,12 +137,27 @@ impl ListenMode {
         }
     }
 
+    /// `next_settling` with nothing to wait for (tests).
+    #[cfg(test)]
     pub fn next(&mut self, tutor_speaking: bool, now: Instant) -> Listen {
+        self.next_settling(tutor_speaking, true, now)
+    }
+
+    /// Like `next`, for an echo canceller that may still be adapting:
+    /// until `settled`, the tutor's leftover echo can pass for speech, so
+    /// the mic is muted over the tutor instead of using the barge-in rule.
+    pub fn next_settling(&mut self, tutor_speaking: bool, settled: bool, now: Instant) -> Listen {
         if tutor_speaking {
             self.last_tutor = Some(now);
         }
         match self.last_tutor {
-            Some(t) if now.duration_since(t) < ECHO_TAIL => self.over_tutor,
+            Some(t) if now.duration_since(t) < ECHO_TAIL => {
+                if settled {
+                    self.over_tutor
+                } else {
+                    Listen::Muted
+                }
+            }
             _ => Listen::Normal,
         }
     }
@@ -294,12 +312,12 @@ mod tests {
 
     #[test]
     fn talking_over_the_tutor_needs_the_barge_in_rule() {
-        let cfg = VadSettings::default(); // 0.85 for 400 ms over the tutor
+        let cfg = VadSettings::default(); // 0.85 for 320 ms over the tutor
         let mut m = VadMachine::new(&cfg);
         // Echo-like 0.7 would start normal speech, but not over the tutor.
         assert!(feed_as(&mut m, 0.7, 50, Listen::OverTutor).is_empty());
-        // 12 frames = 384 ms of clear speech: still held off.
-        assert!(feed_as(&mut m, 0.95, 12, Listen::OverTutor).is_empty());
+        // 9 frames = 288 ms of clear speech: still held off.
+        assert!(feed_as(&mut m, 0.95, 9, Listen::OverTutor).is_empty());
         assert_eq!(
             feed_as(&mut m, 0.95, 1, Listen::OverTutor),
             vec![VadEvent::SpeechStart]
@@ -342,6 +360,19 @@ mod tests {
         assert_eq!(mode(true, true, false), Listen::Muted, "the fallback");
         assert_eq!(mode(false, true, true), Listen::Muted, "barge-in off");
         assert_eq!(mode(true, false, false), Listen::OverTutor, "headphones");
+    }
+
+    #[test]
+    fn an_unsettled_canceller_mutes_the_tutor() {
+        let now = Instant::now();
+        let mut m = ListenMode::new(true, false);
+        assert_eq!(m.next_settling(true, false, now), Listen::Muted);
+        assert_eq!(m.next_settling(true, true, now), Listen::OverTutor);
+        assert_eq!(
+            m.next_settling(false, false, now + ECHO_TAIL),
+            Listen::Normal,
+            "the learner is always heard when the tutor is quiet"
+        );
     }
 
     #[test]

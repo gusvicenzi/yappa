@@ -39,6 +39,9 @@ pub struct Take {
     pub replies: Vec<Range<usize>>,
     /// Mic-timeline sample at which the learner started talking.
     pub learner: Vec<usize>,
+    /// Mic sample before which the app mutes the mic over the tutor while
+    /// an echo canceller adapts (`voice_io::WARMUP`); 0 = never.
+    pub settled_at: usize,
 }
 
 /// What the barge-in rule would have done.
@@ -52,9 +55,13 @@ pub struct Report {
     pub longest_run_ms: u32,
     /// `SpeechStart`s the barge-in rule fired on the tutor's own voice.
     pub false_starts: usize,
+    /// Where those were: (reply index, ms into the reply), once per start.
+    pub false_start_replies: Vec<(usize, u32)>,
     /// Per talk-over reply: ms from the learner starting to `SpeechStart`
     /// (`None` = never detected).
     pub talk_over_ms: Vec<Option<u32>>,
+    /// Per talk-over reply: the mic sample where `SpeechStart` fired.
+    pub talk_over_at: Vec<Option<usize>>,
 }
 
 impl std::fmt::Display for Report {
@@ -67,8 +74,13 @@ impl std::fmt::Display for Report {
             .join(", ");
         write!(
             f,
-            "{} quiet replies: peak {:.2}, longest run ≥ threshold {} ms, false barge-ins {} | talk-over: {}",
-            self.quiet_replies, self.peak, self.longest_run_ms, self.false_starts, talk
+            "{} quiet replies: peak {:.2}, longest run ≥ threshold {} ms, false barge-ins {} {:?} | talk-over: {}",
+            self.quiet_replies,
+            self.peak,
+            self.longest_run_ms,
+            self.false_starts,
+            self.false_start_replies,
+            talk
         )
     }
 }
@@ -91,10 +103,14 @@ pub fn report(probs: &[f32], take: &Take, cfg: &VadSettings) -> Report {
             / take.rate.max(1) as u128
             / FRAME_SAMPLES as u128) as usize
     };
+    let sample_of = |frame: usize| -> usize {
+        (frame as u128 * FRAME_SAMPLES as u128 * take.rate as u128 / WHISPER_SAMPLE_RATE as u128)
+            as usize
+    };
     let tail_frames = (ECHO_TAIL.as_millis() as u32).div_ceil(FRAME_MS) as usize;
     let mut out = Report::default();
 
-    for reply in &take.replies {
+    for (index, reply) in take.replies.iter().enumerate() {
         let first = frame_of(reply.start).min(probs.len());
         let last = (frame_of(reply.end) + tail_frames).min(probs.len());
         let onset = take
@@ -105,20 +121,32 @@ pub fn report(probs: &[f32], take: &Take, cfg: &VadSettings) -> Report {
         // A fresh machine per reply, in the mode the app uses over the tutor.
         let mut machine = VadMachine::new(&cfg);
         let mut detected = None;
+        let mut detected_at = None;
         let mut run = 0u32;
+        let settled = frame_of(take.settled_at);
         for (i, &p) in probs[first..last].iter().enumerate() {
             let frame = first + i;
+            if frame < settled {
+                // Muted while the canceller adapts: nothing to score.
+                machine.update(p, Listen::Muted);
+                continue;
+            }
             let started = machine.update(p, Listen::OverTutor) == Some(VadEvent::SpeechStart);
             match onset {
                 Some(onset) if frame >= onset => {
                     if started && detected.is_none() {
                         detected = Some((frame + 1 - onset) as u32 * FRAME_MS);
+                        detected_at = Some(sample_of(frame + 1));
                     }
                 }
                 _ => {
                     // Only the tutor is talking here (a quiet reply, or
                     // before the learner cut in).
-                    out.false_starts += usize::from(started);
+                    if started {
+                        out.false_starts += 1;
+                        out.false_start_replies
+                            .push((index, (frame + 1 - first) as u32 * FRAME_MS));
+                    }
                     if onset.is_none() {
                         out.peak = out.peak.max(p);
                         run = if p >= cfg.barge_in_threshold {
@@ -132,11 +160,34 @@ pub fn report(probs: &[f32], take: &Take, cfg: &VadSettings) -> Report {
             }
         }
         match onset {
-            Some(_) => out.talk_over_ms.push(detected),
+            Some(_) => {
+                out.talk_over_ms.push(detected);
+                out.talk_over_at.push(detected_at);
+            }
             None => out.quiet_replies += 1,
         }
     }
     out
+}
+
+/// Barge-in thresholds and hold-offs tried by `sweep` (M7.5).
+pub const SWEEP_THRESHOLDS: &[f32] = &[0.5, 0.6, 0.7, 0.85];
+pub const SWEEP_HOLDS_MS: &[u32] = &[256, 320, 400, 512, 640];
+
+/// Score the same take under every threshold × hold-off combination.
+pub fn sweep(probs: &[f32], take: &Take, cfg: &VadSettings) -> Vec<(f32, u32, Report)> {
+    let mut rows = Vec::new();
+    for &threshold in SWEEP_THRESHOLDS {
+        for &hold in SWEEP_HOLDS_MS {
+            let cfg = VadSettings {
+                barge_in_threshold: threshold,
+                barge_in_ms: hold,
+                ..cfg.clone()
+            };
+            rows.push((threshold, hold, report(probs, take, &cfg)));
+        }
+    }
+    rows
 }
 
 /// An audio path under test.
@@ -152,6 +203,10 @@ pub trait Rig {
     fn play_learner(&self, clip: AudioClip);
     /// Stop and return the mic audio from the start.
     fn finish(self: Box<Self>) -> Vec<f32>;
+    /// Tutor audio the path mutes the mic over while it adapts.
+    fn warmup(&self) -> Duration {
+        Duration::ZERO
+    }
 }
 
 /// Plays `quiet` replies with nobody talking, then `talk_over` replies with
@@ -165,6 +220,7 @@ pub fn record(
     learner: Option<&AudioClip>,
 ) -> AppResult<Take> {
     let rate = rig.rate();
+    let warmup = rate as usize * rig.warmup().as_millis() as usize / 1000;
     let mut replies = Vec::new();
     let mut learner_at = Vec::new();
 
@@ -192,7 +248,10 @@ pub fn record(
         // A gap like the learner thinking, long enough for any echo to die.
         std::thread::sleep(Duration::from_millis(if cut_in { 2_500 } else { 1_000 }));
     }
+    // The first reply is longer than the warm-up, so it ends inside it.
+    let settled_at = replies.first().map_or(0, |r| r.start + warmup);
     Ok(Take {
+        settled_at,
         mic: rig.finish(),
         rate,
         replies,
@@ -346,6 +405,10 @@ impl Rig for VoiceIoRig {
         self.learner.enqueue(clip);
     }
 
+    fn warmup(&self) -> Duration {
+        crate::audio::voice_io::WARMUP
+    }
+
     fn finish(self: Box<Self>) -> Vec<f32> {
         let Self {
             recording,
@@ -406,7 +469,7 @@ mod tests {
 
     #[test]
     fn echo_over_the_threshold_counts_as_false_barge_ins() {
-        let cfg = VadSettings::default(); // 0.85 for 400 ms over the tutor
+        let cfg = VadSettings::default(); // 0.85 for 320 ms over the tutor
         let mut probs = vec![0.1; 200];
         // Reply 1 (frames 0..50): a 20-frame (640 ms) burst at 0.95.
         probs[10..30].fill(0.95);
@@ -446,12 +509,46 @@ mod tests {
         let r = report(&probs, &take(&[(0, at(80))], vec![at(20)]), &cfg);
         assert_eq!(r.quiet_replies, 0);
         assert_eq!(r.false_starts, 0);
-        // 13 frames of 32 ms reach 400 ms; detected at the end of frame 34.
-        assert_eq!(r.talk_over_ms, vec![Some((34 + 1 - 20) * FRAME_MS)]);
+        // 10 frames of 32 ms reach 320 ms; detected at the end of frame 31.
+        assert_eq!(r.talk_over_ms, vec![Some((31 + 1 - 20) * FRAME_MS)]);
+        assert_eq!(r.talk_over_at, vec![Some(at(32))]);
 
         let silent = vec![0.1; 100];
         let r = report(&silent, &take(&[(0, at(80))], vec![at(20)]), &cfg);
         assert_eq!(r.talk_over_ms, vec![None]);
+    }
+
+    #[test]
+    fn the_warmup_is_not_scored() {
+        let mut probs = vec![0.1; 100];
+        probs[10..30].fill(0.95); // early burst while the canceller adapts
+        let mut t = take(&[(0, at(80))], vec![]);
+        assert_eq!(report(&probs, &t, &VadSettings::default()).false_starts, 1);
+        t.settled_at = at(40);
+        let r = report(&probs, &t, &VadSettings::default());
+        assert_eq!(r.false_starts, 0);
+        assert!(r.peak < 0.2);
+    }
+
+    #[test]
+    fn sweep_scores_every_combination() {
+        let mut probs = vec![0.1; 100];
+        probs[10..22].fill(0.65); // 384 ms of residual echo at 0.65
+        let rows = sweep(
+            &probs,
+            &take(&[(0, at(50))], vec![]),
+            &VadSettings::default(),
+        );
+        assert_eq!(rows.len(), SWEEP_THRESHOLDS.len() * SWEEP_HOLDS_MS.len());
+        let starts = |t: f32, ms: u32| {
+            rows.iter()
+                .find(|(rt, rm, _)| *rt == t && *rm == ms)
+                .map(|(_, _, r)| r.false_starts)
+                .unwrap()
+        };
+        assert_eq!(starts(0.6, 256), 1, "low and short: the echo fires");
+        assert_eq!(starts(0.6, 400), 0, "a longer hold-off outlasts it");
+        assert_eq!(starts(0.7, 256), 0, "a higher threshold ignores it");
     }
 
     #[test]
@@ -558,5 +655,56 @@ mod tests {
             save_wav(&format!("echo-{label}.wav"), mic, take.rate);
         };
         score(&rig_name, &take.mic);
+
+        // M7.5: the same take under other barge-in rules.
+        let mut vad = SileroVad::load(&model).expect("Silero model");
+        let probs = probabilities(&mut vad, &take.mic, take.rate).unwrap();
+        println!("sweep (threshold, hold-off):");
+        for (threshold, hold, r) in sweep(&probs, &take, &cfg) {
+            println!("  {threshold:.2} {hold:>3} ms: {r}");
+        }
+        transcribe_barge_ins(&take, &report(&probs, &take, &cfg));
+    }
+
+    /// What Whisper hears from each barge-in: the `PREROLL` kept before
+    /// `SpeechStart` plus 2.5 s after (the tutor keeps talking here, unlike
+    /// the app, where it stops). The tutor's words at the start would mean
+    /// the pre-roll still holds its echo. Uses YAPPA_WHISPER_MODEL, or the
+    /// app's base.en download.
+    #[cfg(target_os = "macos")]
+    fn transcribe_barge_ins(take: &Take, r: &Report) {
+        use crate::stt::SttEngine;
+        use crate::stt::whisper::WhisperStt;
+        let path = std::env::var_os("YAPPA_WHISPER_MODEL")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                let home = std::env::var_os("HOME").expect("HOME");
+                std::path::Path::new(&home)
+                    .join("Library/Application Support/dev.yappa.app/models/stt/ggml-base.en.bin")
+            });
+        if !path.exists() {
+            println!(
+                "(no Whisper model at {}: skipping transcripts)",
+                path.display()
+            );
+            return;
+        }
+        let stt = WhisperStt::from_path(path);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let rate = take.rate as usize;
+        let preroll = rate * crate::audio::capture::PREROLL.as_millis() as usize / 1000;
+        for at in r.talk_over_at.iter().flatten() {
+            let window =
+                &take.mic[at.saturating_sub(preroll)..(at + rate * 5 / 2).min(take.mic.len())];
+            let pcm = resample_mono(window, take.rate, WHISPER_SAMPLE_RATE).unwrap();
+            let text = rt
+                .block_on(stt.transcribe(pcm, "en", "test"))
+                .map(|t| t.text)
+                .unwrap_or_else(|e| format!("(error: {e})"));
+            println!(
+                "barge-in at {:.1} s heard: {text:?}",
+                *at as f64 / take.rate as f64
+            );
+        }
     }
 }

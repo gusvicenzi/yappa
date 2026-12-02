@@ -126,12 +126,15 @@ pub async fn start_recording(
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .as_ref()
-                .map(|io| io.mic().clone())
+                .map(|io| (io.mic().clone(), io.settling()))
         })
         .flatten();
-    let recording = match echo_cancelled_mic {
-        Some(mic) => capture::start_on(&mic, voice_io::RATE, on_level, tap, gate.clone())?,
-        None => capture::start(device, on_level, tap, gate.clone())?,
+    let (recording, settling) = match echo_cancelled_mic {
+        Some((mic, settling)) => (
+            capture::start_on(&mic, voice_io::RATE, on_level, tap, gate.clone())?,
+            Some(settling),
+        ),
+        None => (capture::start(device, on_level, tap, gate.clone())?, None),
     };
     if let Some(path) = vad_model {
         let loud_echo = open_speakers && !echo_cancelled;
@@ -148,9 +151,12 @@ pub async fn start_recording(
             // Hands-free keeps the mic open while the tutor talks; its own
             // voice leaks back in, so either use the stricter barge-in rule
             // or ignore the mic until it's done (and its echo has died down).
+            // With echo cancellation, its first moments are muted too, while
+            // it adapts (`voice_io::WARMUP`).
             move || {
                 let tutor = hands_free && mode_app.state::<AppState>().speaker.is_speaking();
-                listen_mode.next(tutor, std::time::Instant::now())
+                let settled = settling.as_ref().is_none_or(|s| s.is_settled());
+                listen_mode.next_settling(tutor, settled, std::time::Instant::now())
             },
             move |event| {
                 let speaking = event == VadEvent::SpeechStart;

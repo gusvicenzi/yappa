@@ -22,8 +22,10 @@
 //! callbacks run there, not on the real-time thread.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::audio::capture::SinkSlot;
 use crate::audio::playback::{Done, Output};
@@ -34,6 +36,13 @@ use crate::tts::AudioClip;
 /// The rate we exchange audio with the unit at, both ways. It converts to
 /// the hardware's own rate internally.
 pub const RATE: u32 = 48_000;
+
+/// How much tutor audio the canceller needs to adapt to the room after it
+/// starts. Until then, its leftover echo can pass for speech: the M7.5
+/// harness saw one ~1 s burst, 1.4–1.6 s into the first reply, and none
+/// after. Barge-in waits this out (the mic is muted over the tutor, as
+/// without echo cancellation).
+pub const WARMUP: Duration = Duration::from_millis(2_500);
 
 /// Should hands-free run through the echo canceller? Only when barge-in
 /// needs it (`barge_in` on and the tutor plays on the built-in speakers,
@@ -65,6 +74,8 @@ struct Shared {
     /// To the engine thread. `mpsc::Sender` is `Sync`, so the render
     /// callback can send through a shared reference.
     events: mpsc::Sender<Msg>,
+    /// Clip samples played since the unit started (for `WARMUP`).
+    played: AtomicUsize,
 }
 
 impl Shared {
@@ -87,6 +98,19 @@ impl Shared {
             }
         }
         out[written..].fill(0.0);
+        self.played.fetch_add(written, Ordering::Relaxed);
+    }
+}
+
+/// Tells whether the canceller has heard enough tutor audio to have
+/// adapted (`WARMUP`). Cheap to clone and check per audio chunk.
+#[derive(Clone)]
+pub struct Settling(Arc<Shared>);
+
+impl Settling {
+    pub fn is_settled(&self) -> bool {
+        let needed = (RATE as u128 * WARMUP.as_millis() / 1000) as usize;
+        self.0.played.load(Ordering::Relaxed) >= needed
     }
 }
 
@@ -137,6 +161,7 @@ impl VoiceIo {
             out: Mutex::new(VecDeque::new()),
             mic: SinkSlot::default(),
             events,
+            played: AtomicUsize::new(0),
         });
         let (ready_tx, ready_rx) = mpsc::channel::<AppResult<()>>();
         let for_thread = shared.clone();
@@ -164,6 +189,11 @@ impl VoiceIo {
     /// The mic side, for `capture::start_on` (mono, `RATE`).
     pub fn mic(&self) -> &SinkSlot {
         &self.shared.mic
+    }
+
+    /// Whether the canceller has warmed up (see `WARMUP`).
+    pub fn settling(&self) -> Settling {
+        Settling(self.shared.clone())
     }
 }
 
@@ -331,6 +361,7 @@ mod tests {
             out: Mutex::new(VecDeque::new()),
             mic: SinkSlot::default(),
             events,
+            played: AtomicUsize::new(0),
         });
         (shared, rx)
     }
@@ -384,6 +415,29 @@ mod tests {
         assert_eq!(block, [0.5, 0.5, 0.0, 0.0]);
         assert_eq!(run_finished(&rx), 1);
         assert_eq!(done.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn settles_after_warmup_worth_of_tutor_audio() {
+        let (shared, _rx) = shared();
+        let settling = Settling(shared.clone());
+        let mut block = vec![0.0f32; 4_800]; // 100 ms
+        for _ in 0..30 {
+            shared.render(&mut block); // silence doesn't count
+        }
+        assert!(!settling.is_settled());
+        let warmup = (RATE as u128 * WARMUP.as_millis() / 1000) as usize;
+        VoiceOutput(shared.clone()).play(
+            AudioClip {
+                samples: vec![0.1; warmup],
+                sample_rate: RATE,
+            },
+            Box::new(|| {}),
+        );
+        shared.render(&mut vec![0.0; warmup - 1]);
+        assert!(!settling.is_settled());
+        shared.render(&mut block);
+        assert!(settling.is_settled());
     }
 
     #[test]
