@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,4 +72,70 @@ pub trait LlmProvider: Send + Sync {
         req: ChatRequest,
         schema: serde_json::Value,
     ) -> AppResult<serde_json::Value>;
+}
+
+/// Whether the active LLM provider answers (M5.6). The UI shows a
+/// "not running" banner with a Retry button while `reachable` is false.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmStatus {
+    pub provider: String,
+    pub reachable: bool,
+    /// Chat models the provider offers (0 when unreachable).
+    pub model_count: usize,
+    /// Friendly reason when unreachable, e.g. "Ollama isn't running at …".
+    pub error: Option<String>,
+}
+
+/// Probe the provider by listing its models. Any failure counts as
+/// unreachable: the app can't chat either way.
+///
+/// Rust note: `&dyn LlmProvider` borrows "some provider" without owning it;
+/// an `Arc<dyn LlmProvider>` turns into one automatically with `&*arc`.
+pub async fn check_status(llm: &dyn LlmProvider) -> LlmStatus {
+    let provider = llm.id().to_string();
+    match llm.list_models().await {
+        Ok(models) => LlmStatus {
+            provider,
+            reachable: true,
+            model_count: models.len(),
+            error: None,
+        },
+        Err(e) => LlmStatus {
+            provider,
+            reachable: false,
+            model_count: 0,
+            error: Some(match e {
+                // Show the provider's own message, without the "engine:" prefix.
+                AppError::Engine { message, .. } => message,
+                other => other.to_string(),
+            }),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm::ollama::OllamaProvider;
+    use crate::llm::stub::StubLlm;
+
+    #[tokio::test]
+    async fn stub_is_reachable() {
+        let status = check_status(&StubLlm).await;
+        assert!(status.reachable);
+        assert_eq!(status.provider, "stub");
+        assert_eq!(status.model_count, 1);
+        assert!(status.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn closed_port_is_unreachable() {
+        // Port 9 ("discard") is closed on normal machines.
+        let p = OllamaProvider::new("http://127.0.0.1:9").unwrap();
+        let status = check_status(&p).await;
+        assert!(!status.reachable);
+        assert_eq!(status.provider, "ollama");
+        assert!(status.error.unwrap().contains("isn't running"));
+    }
 }

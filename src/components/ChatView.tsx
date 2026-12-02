@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { api, errorMessage, type Message, type TurnEvent, type VadState } from "../lib/ipc";
+import { toast } from "../lib/toast";
 import { CorrectionsPanel } from "./CorrectionsPanel";
 import { PushToTalk } from "./PushToTalk";
 
@@ -16,6 +17,8 @@ interface Props {
   model: string;
   /** Called after each completed turn (to refresh the session list). */
   onTurnDone: () => void;
+  /** Called when a turn fails (App re-checks whether the LLM is reachable). */
+  onTurnFailed: () => void;
   onBusyChange: (busy: boolean) => void;
   /** Hands-free mode (saved in settings): listen and end turns automatically. */
   handsFree: boolean;
@@ -37,6 +40,7 @@ export function ChatView({
   sessionId,
   model,
   onTurnDone,
+  onTurnFailed,
   onBusyChange,
   handsFree,
   onHandsFreeChange,
@@ -47,7 +51,6 @@ export function ChatView({
   const [streaming, setStreaming] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   /** The tutor's voice is playing (from the `tts://state` event). */
   const [speaking, setSpeaking] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -72,7 +75,7 @@ export function ChatView({
         }
         setWords(byMessage);
       })
-      .catch((e: unknown) => !cancelled && setError(errorMessage(e)));
+      .catch((e: unknown) => !cancelled && toast.error(errorMessage(e)));
     return () => {
       cancelled = true;
     };
@@ -99,7 +102,7 @@ export function ChatView({
       setSpeaking(e.payload.playing),
     );
     const offError = listen<{ message: string }>("tts://error", (e) =>
-      setNotice(`The tutor's voice isn't available: ${e.payload.message}`),
+      toast.error(`The tutor's voice isn't available: ${e.payload.message}`),
     );
     return () => {
       void offState.then((off) => off());
@@ -161,7 +164,6 @@ export function ChatView({
     if (!text || busy) return;
 
     setDraft("");
-    setError(null);
     setNotice(null);
     if (phase === "listening") await api.cancelRecording().catch(() => {});
     setPhase("replying");
@@ -169,7 +171,8 @@ export function ChatView({
       await api.sendTextMessage(sessionId, text, onTurnEvent);
       onTurnDone();
     } catch (err) {
-      setError(errorMessage(err));
+      toast.error(errorMessage(err));
+      onTurnFailed();
       // Give the learner their text back if it never got saved.
       setMessages((m) => {
         if (!m.some((msg) => msg.role === "user" && msg.text === text)) setDraft(text);
@@ -182,13 +185,12 @@ export function ChatView({
   }
 
   async function startRecording() {
-    setError(null);
     setNotice(null);
     setPhase("recording");
     try {
       await api.startRecording();
     } catch (err) {
-      setError(errorMessage(err));
+      toast.error(errorMessage(err));
       setPhase("idle");
     }
   }
@@ -208,7 +210,7 @@ export function ChatView({
       else await api.cancelRecording(); // switched off while opening
     } catch (err) {
       // Don't retry in a loop (e.g. no voice detection model): switch off.
-      setError(errorMessage(err));
+      toast.error(errorMessage(err));
       onHandsFreeChange(false);
     } finally {
       opening.current = false;
@@ -237,7 +239,8 @@ export function ChatView({
       const reply = await api.stopRecording(sessionId, onTurnEvent);
       if (reply) onTurnDone();
     } catch (err) {
-      setError(errorMessage(err));
+      toast.error(errorMessage(err));
+      onTurnFailed();
     } finally {
       finishTurn();
     }
@@ -338,11 +341,6 @@ export function ChatView({
         </div>
 
         {notice && <p className="mx-6 mb-2 text-center text-sm text-slate-600">{notice}</p>}
-        {error && (
-          <p className="mx-6 mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            {error}
-          </p>
-        )}
 
         <form onSubmit={send} className="border-t border-slate-200 bg-white px-6 py-4">
           <div className="mx-auto flex max-w-2xl items-end gap-2">

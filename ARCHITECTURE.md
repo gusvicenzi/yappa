@@ -207,6 +207,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `get_app_info` | version, data dir, DB path (M0) | – |
 | `get_settings` / `update_settings` | typed settings | – |
 | `list_llm_models` | Ollama `/api/tags` | – |
+| `check_llm` | is the LLM provider reachable? (`LlmStatus`, never fails; drives the banner, M5.6) | – |
 | `start_session` / `end_session` / `list_sessions` / `get_session_messages` | conversation lifecycle | – |
 | `send_text_message(session_id, text, channel)` | text turn (M1) | `Channel<TurnEvent>` |
 | `start_recording(hands_free)` / `stop_recording(session_id, channel)` / `cancel_recording` | voice turn (M2+; hands-free M5.2) | `Channel<TurnEvent>`, event `vad://state` |
@@ -289,6 +290,8 @@ Refinement rationale:
 - **The disk total**, from `get_models_overview`: the bytes actually under `<app_data_dir>/models`, so leftover `.part` files count too.
 
 Tutor models are listed read-only from Ollama (size, parameters, "In use"), with `ollama rm` for removal: Ollama owns those files.
+
+**Errors and status (M5.6).** Errors from user actions (a failed turn, a failed download, a TTS error) show as toasts from `lib/toast.ts`, a small global store that any handler can push to, rendered by `<Toaster />`. Errors that replace a page's content (a page that couldn't load) stay inline. `useLlmStatus` in `LlmBanner.tsx` calls `check_llm` on start, on window focus, after a failed turn, and every 5 s while the provider is down. While it's down, a banner above the main area says so, with the provider's own reason and a Retry button; it clears itself once Ollama answers.
 
 ## Licensing watch-list
 

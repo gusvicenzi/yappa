@@ -11,6 +11,7 @@ import {
   type ModelsOverview,
   type Settings,
 } from "../lib/ipc";
+import { toast } from "../lib/toast";
 import { LicenseDialog } from "./LicenseDialog";
 
 const KIND_TITLES: Record<ModelKind, string> = {
@@ -50,7 +51,7 @@ export function ModelsPage({ settings }: { settings: Settings }) {
     try {
       await api.downloadModel(model.id, true);
     } catch (e) {
-      setError(errorMessage(e));
+      toast.error(errorMessage(e));
     } finally {
       setProgress(null);
       await refresh();
@@ -63,7 +64,7 @@ export function ModelsPage({ settings }: { settings: Settings }) {
     try {
       await api.deleteModel(model.id);
     } catch (e) {
-      setError(errorMessage(e));
+      toast.error(errorMessage(e));
     }
     await refresh();
   }

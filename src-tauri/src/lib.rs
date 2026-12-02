@@ -113,6 +113,7 @@ pub fn run() {
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::llm::list_llm_models,
+            commands::llm::check_llm,
             commands::profile::get_profile,
             commands::profile::update_profile,
             commands::sessions::start_session,

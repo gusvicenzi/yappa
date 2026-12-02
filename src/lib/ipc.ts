@@ -124,6 +124,16 @@ export interface ModelInfo {
   parameterSize: string | null;
 }
 
+/** Is the active LLM provider answering? (Rust `llm::LlmStatus`, M5.6) */
+export interface LlmStatus {
+  provider: string;
+  reachable: boolean;
+  /** Chat models the provider offers (0 when unreachable). */
+  modelCount: number;
+  /** Friendly reason when unreachable. */
+  error: string | null;
+}
+
 export interface Session {
   id: string;
   profileId: string;
@@ -306,6 +316,7 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
   listLlmModels: () => invoke<ModelInfo[]>("list_llm_models"),
+  checkLlm: () => invoke<LlmStatus>("check_llm"),
   runHardwareCheck: () => invoke<HardwareCheck>("run_hardware_check"),
 
   listModels: () => invoke<ModelStatus[]>("list_models"),

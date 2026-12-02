@@ -2,11 +2,13 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
 import { CorrectionsPanel } from "./components/CorrectionsPanel";
+import { LlmBanner, useLlmStatus } from "./components/LlmBanner";
 import { ModelsPage } from "./components/ModelsPage";
 import { ProgressPage } from "./components/ProgressPage";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
+import { Toaster } from "./components/Toaster";
 import type { Page } from "./components/Sidebar";
 import {
   api,
@@ -17,6 +19,7 @@ import {
   type SessionListItem,
   type Settings,
 } from "./lib/ipc";
+import { toast } from "./lib/toast";
 
 function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -28,13 +31,13 @@ function App() {
   const [busy, setBusy] = useState(false);
   /** A page shown in the main area instead of a conversation. */
   const [page, setPage] = useState<Page | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const llm = useLlmStatus();
 
   const refreshSessions = useCallback(() => {
     api
       .listSessions()
       .then(setSessions)
-      .catch((e: unknown) => setError(errorMessage(e)));
+      .catch((e: unknown) => toast.error(errorMessage(e)));
   }, []);
 
   useEffect(() => {
@@ -44,7 +47,7 @@ function App() {
         setProfile(p);
         setSessions(list);
       })
-      .catch((e: unknown) => setError(errorMessage(e)));
+      .catch((e: unknown) => toast.error(errorMessage(e)));
   }, []);
 
   async function saveHandsFree(handsFree: boolean) {
@@ -52,7 +55,7 @@ function App() {
     try {
       setSettings(await api.updateSettings({ ...settings, vad: { ...settings.vad, handsFree } }));
     } catch (e) {
-      setError(errorMessage(e));
+      toast.error(errorMessage(e));
     }
   }
 
@@ -73,7 +76,6 @@ function App() {
   }, []);
 
   async function newConversation() {
-    setError(null);
     setPage(null);
     try {
       // Reuse the current conversation if nothing has been said yet.
@@ -85,7 +87,8 @@ function App() {
       setActiveModel(session.llmModel);
       refreshSessions();
     } catch (e) {
-      setError(errorMessage(e));
+      toast.error(errorMessage(e));
+      void llm.recheck();
       if (!settings?.llm.model) setSettingsOpen(true);
     }
   }
@@ -93,7 +96,6 @@ function App() {
   function selectSession(id: string) {
     const item = sessions.find((s) => s.id === id);
     if (!item) return;
-    setError(null);
     setPage(null);
     setActive({
       id: item.id,
@@ -123,11 +125,7 @@ function App() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        {error && (
-          <p className="m-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            {error}
-          </p>
-        )}
+        <LlmBanner status={llm.status} checking={llm.checking} onRetry={() => void llm.recheck()} />
         {page === "progress" ? (
           <ProgressPage />
         ) : page === "models" && settings ? (
@@ -138,6 +136,7 @@ function App() {
             sessionId={active.id}
             model={activeModel}
             onTurnDone={refreshSessions}
+            onTurnFailed={() => void llm.recheck()}
             onBusyChange={setBusy}
             handsFree={settings?.vad.handsFree ?? false}
             onHandsFreeChange={(on) => void saveHandsFree(on)}
@@ -171,6 +170,8 @@ function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      <Toaster />
     </div>
   );
 }
@@ -221,12 +222,15 @@ function EndedSession({
   summary: string | null;
   onNew: () => void;
 }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[] | null>(null);
   useEffect(() => {
     api
       .getSessionMessages(sessionId)
       .then(setMessages)
-      .catch(() => setMessages([]));
+      .catch((e: unknown) => {
+        toast.error(errorMessage(e));
+        setMessages([]);
+      });
   }, [sessionId]);
 
   return (
@@ -234,7 +238,12 @@ function EndedSession({
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <div className="flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
-            {messages.some((m) => m.role === "user") && (
+            {messages?.length === 0 && (
+              <p className="py-12 text-center text-slate-500">
+                Nothing was said in this conversation.
+              </p>
+            )}
+            {messages?.some((m) => m.role === "user") && (
               <section className="mb-3 rounded-lg border border-indigo-100 bg-indigo-50/60 px-4 py-3">
                 <h2 className="mb-1 text-xs font-medium tracking-wide text-indigo-800 uppercase">
                   Summary
@@ -248,7 +257,7 @@ function EndedSession({
                 )}
               </section>
             )}
-            {messages.map((m) => (
+            {messages?.map((m) => (
               <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : ""}`}>
                 <div
                   className={`max-w-[80%] rounded-2xl px-4 py-2 text-[15px] whitespace-pre-wrap ${
@@ -270,7 +279,7 @@ function EndedSession({
           </button>
         </div>
       </div>
-      <CorrectionsPanel sessionId={sessionId} messages={messages} />
+      <CorrectionsPanel sessionId={sessionId} messages={messages ?? []} />
     </div>
   );
 }
