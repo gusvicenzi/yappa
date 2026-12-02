@@ -466,7 +466,7 @@ mod tests {
         let analysis = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
         assert!(analysis.contains("expert Spanish teacher"));
         assert!(analysis.contains("- ser_estar: Ser vs estar"));
-        assert!(analysis.contains("la agua"), "has the Spanish example");
+        assert!(analysis.contains("muy frío"), "has the Spanish example");
         assert!(!analysis.contains("third_person_s"), "no English keys");
         assert_eq!(analysis, include_str!("snapshots/analysis_es_b1.txt"));
 

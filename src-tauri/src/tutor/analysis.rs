@@ -1064,4 +1064,111 @@ mod tests {
         println!("kept: {:#?}", a.corrections);
         assert!(a.corrections.iter().all(|c| !c.original.contains("rain")));
     }
+
+    /// Spanish quality check (M6.9): six learner sentences with known
+    /// mistakes and three correct ones through the real prompt and a local
+    /// Ollama model.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_es -- --ignored --nocapture`.
+    /// Each expected mistake lists the pattern keys that count as a hit (a
+    /// slip can honestly be filed under more than one). Reports every sample
+    /// before failing, so one run shows the whole picture.
+    #[tokio::test]
+    #[ignore]
+    async fn live_es_analysis() {
+        use crate::llm::ollama::OllamaProvider;
+        let p = OllamaProvider::new("http://localhost:11434").unwrap();
+        let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let profile = Profile {
+            target_lang: "es".into(),
+            native_lang: "en".into(),
+            ..profile("B1")
+        };
+        // (tutor context, learner text, one entry per mistake: accepted keys)
+        let samples: [(&str, &str, &[&[&str]]); 9] = [
+            (
+                "¿Qué hiciste ayer?",
+                "Ayer yo ir al parque con mi amigos.",
+                &[&["verb_tense", "verb_conjugation"], &["number_agreement"]],
+            ),
+            // Known gap: both 9-12B models accept "mi oficina es en el
+            // centro" (ser for location; ser en is right only for events).
+            (
+                "¿A qué se dedica tu hermano?",
+                "Mi hermano está médico en un hospital grande de Bogotá.",
+                &[&["ser_estar"]],
+            ),
+            (
+                "¿Cómo es la casa de tu abuela?",
+                "La casa de mi abuela es muy bonito y tiene un jardín grande.",
+                &[&["gender_agreement"]],
+            ),
+            (
+                "Me alegra poder ayudarte con tu español.",
+                "Muchas gracias para tu ayuda, eres muy amable.",
+                &[&["por_para", "prepositions"]],
+            ),
+            (
+                "¿Qué animales te gustan?",
+                "Yo gusto mucho los perros, pero no los gatos.",
+                &[&["gustar_verbs"]],
+            ),
+            (
+                "¿Qué planes tienes para el fin de semana?",
+                "Quiero que tú vienes a mi fiesta el sábado.",
+                &[&["subjunctive"]],
+            ),
+            (
+                "¿Qué hiciste el fin de semana pasado?",
+                "Fui a la playa con mis amigos y comimos pescado frito.",
+                &[],
+            ),
+            (
+                "¿Qué tipo de películas te gustan?",
+                "Me gustan mucho las películas de terror, pero a mi hermana no le gustan nada.",
+                &[],
+            ),
+            (
+                "¿Cómo te sientes hoy?",
+                "Estoy un poco cansado porque ayer trabajé hasta muy tarde.",
+                &[],
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (tutor, text, expected) in samples {
+            let learner = LearnerText::typed(text);
+            let req = analysis_request(
+                &profile,
+                &model,
+                &[],
+                Some(tutor),
+                &learner,
+                ExplanationLanguage::Auto,
+            )
+            .unwrap();
+            let a = analyze(&p, req, &learner).await.unwrap();
+            println!("\n=== {text}");
+            for c in &a.corrections {
+                println!(
+                    "  [{}] \"{}\" → \"{}\" ({})",
+                    c.pattern_key, c.original, c.suggestion, c.explanation
+                );
+            }
+            let keys: Vec<&str> = a
+                .corrections
+                .iter()
+                .map(|c| c.pattern_key.as_str())
+                .collect();
+            if expected.is_empty() && !keys.is_empty() {
+                failures.push(format!("false positive {keys:?} in: {text}"));
+            }
+            for accepted in expected {
+                if !keys.iter().any(|k| accepted.contains(k)) {
+                    failures.push(format!(
+                        "expected one of {accepted:?}, got {keys:?} in: {text}"
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
 }

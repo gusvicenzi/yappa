@@ -186,7 +186,10 @@ pub const SPANISH: LanguagePack = LanguagePack {
     voice_sample: "¡Hola! Vamos a practicar español juntos. ¿De qué te gustaría hablar hoy?",
     tutor_notes: "Use neutral Latin American Spanish: tú with the learner, and ustedes, never vosotros.",
     own_patterns: &[
-        ("ser_estar", "Ser vs estar (soy de México, estoy cansado)"),
+        (
+            "ser_estar",
+            "Ser vs estar (soy de México, estoy cansado, la casa está en el centro)",
+        ),
         ("por_para", "Por vs para (gracias por, es para ti)"),
         (
             "preterite_imperfect",
@@ -220,8 +223,8 @@ pub const SPANISH: LanguagePack = LanguagePack {
             "Verb endings for the subject and tense (tú hablas, ellos comieron)",
         ),
     ],
-    analysis_example: r#"Example. Learner: "El sábado pasado yo voy a la playa con mi amigos y la agua estaba muy fría."
-{"corrections":[{"kind":"grammar","original":"yo voy","suggestion":"fui","explanation":"'El sábado pasado' es una acción terminada en el pasado, así que usa el pretérito: 'fui'.","severity":2,"pattern_key":"verb_tense","pattern_description":"Choosing the right tense for the time"},{"kind":"grammar","original":"mi amigos","suggestion":"mis amigos","explanation":"'Amigos' es plural, así que el posesivo también va en plural: 'mis'.","severity":2,"pattern_key":"number_agreement","pattern_description":"Singular and plural agreement"},{"kind":"grammar","original":"la agua","suggestion":"el agua","explanation":"'Agua' es femenina, pero empieza con 'a' tónica, así que se dice 'el agua'.","severity":1,"pattern_key":"articles","pattern_description":"Articles"}],"topics":[{"name":"viaje a la playa","category":"travel"}],"vocabulary":[{"word":"sábado","lemma":"sábado","misused":false},{"word":"voy","lemma":"ir","misused":true},{"word":"playa","lemma":"playa","misused":false},{"word":"amigos","lemma":"amigo","misused":false},{"word":"agua","lemma":"agua","misused":false},{"word":"fría","lemma":"frío","misused":false}]}"#,
+    analysis_example: r#"Example. Learner: "El sábado pasado yo voy a la playa con mi amigos y el agua estaba muy frío."
+{"corrections":[{"kind":"grammar","original":"yo voy","suggestion":"fui","explanation":"'El sábado pasado' es una acción terminada en el pasado, así que usa el pretérito: 'fui'.","severity":2,"pattern_key":"verb_tense","pattern_description":"Choosing the right tense for the time"},{"kind":"grammar","original":"mi amigos","suggestion":"mis amigos","explanation":"'Amigos' es plural, así que el posesivo también va en plural: 'mis'.","severity":2,"pattern_key":"number_agreement","pattern_description":"Singular and plural agreement"},{"kind":"grammar","original":"muy frío","suggestion":"muy fría","explanation":"'Agua' es femenina (aunque se dice 'el agua'), así que el adjetivo va en femenino: 'fría'.","severity":1,"pattern_key":"gender_agreement","pattern_description":"Gender agreement of articles and adjectives"}],"topics":[{"name":"viaje a la playa","category":"travel"}],"vocabulary":[{"word":"sábado","lemma":"sábado","misused":false},{"word":"voy","lemma":"ir","misused":true},{"word":"playa","lemma":"playa","misused":false},{"word":"amigos","lemma":"amigo","misused":false},{"word":"agua","lemma":"agua","misused":false},{"word":"frío","lemma":"frío","misused":true}]}"#,
     preferred_tts: "system",
     // Latin American voices first (the tutor's variety), Spain last.
     system_voice_locales: &[
