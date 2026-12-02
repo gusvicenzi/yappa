@@ -11,12 +11,13 @@ import {
 } from "../lib/ipc";
 import { languageView, supportsLanguage } from "../lib/languages";
 import { formatBytes } from "../lib/format";
-import { Flag } from "./flags/Flag";
 import { LicenseDialog } from "./LicenseDialog";
 
 interface Props {
   settings: Settings;
   onSave: (stt: Settings["stt"]) => void;
+  /** Show only this language (Settings → Languages). */
+  only: string;
 }
 
 const SOURCE_NOTES: Record<LanguageSpeechModel["source"], string> = {
@@ -27,11 +28,11 @@ const SOURCE_NOTES: Record<LanguageSpeechModel["source"], string> = {
 };
 
 /**
- * Settings → Speech recognition: which Whisper model understands each of the
- * learner's languages (Rust `stt::resolve_model`), with a per-language
- * override and a download button when the model isn't there yet.
+ * Settings → Languages: which Whisper model understands one of the learner's
+ * languages (Rust `stt::resolve_model`), with an override and a download
+ * button when the model isn't there yet.
  */
-export function LanguageSpeechModels({ settings, onSave }: Props) {
+export function LanguageSpeechModels({ settings, onSave, only }: Props) {
   const [rows, setRows] = useState<LanguageSpeechModel[]>([]);
   const [supported, setSupported] = useState<SupportedLanguage[]>([]);
   const [catalog, setCatalog] = useState<ModelStatus[]>([]);
@@ -43,12 +44,12 @@ export function LanguageSpeechModels({ settings, onSave }: Props) {
     () =>
       Promise.all([api.listSpeechModelsByLang(), api.listLanguages(), api.listModels()])
         .then(([byLang, langs, models]) => {
-          setRows(byLang);
+          setRows(byLang.filter((r) => r.targetLang === only));
           setSupported(langs);
           setCatalog(models.filter((m) => m.kind === "stt"));
         })
         .catch((e: unknown) => setError(errorMessage(e))),
-    [],
+    [only],
   );
 
   // Re-resolve whenever the speech settings change (here or in the
@@ -89,24 +90,21 @@ export function LanguageSpeechModels({ settings, onSave }: Props) {
 
   return (
     <div className="space-y-2">
-      <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+      <div>
         {rows.map((row) => {
           const lang = languageView(supported, row.targetLang);
           const options = catalog.filter((m) => supportsLanguage(m, row.targetLang));
           const model = catalog.find((m) => m.id === row.modelId);
           const downloading = progress?.id === row.modelId;
           return (
-            <li key={row.targetLang} className="space-y-1 px-3 py-2 text-sm">
+            <div key={row.targetLang} className="space-y-1 text-sm">
               <div className="flex items-center gap-2">
-                <Flag flag={lang.flag} code={lang.code} />
-                <label htmlFor={`stt-${row.targetLang}`} className="flex-1 font-medium">
-                  {lang.name}
-                </label>
                 <select
                   id={`stt-${row.targetLang}`}
+                  aria-label={`Speech model for ${lang.name}`}
                   value={settings.stt.modelByLang[row.targetLang] ?? ""}
                   onChange={(e) => pick(row.targetLang, e.target.value)}
-                  className="max-w-[60%] rounded-md border border-slate-300 px-2 py-1 text-sm"
+                  className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
                 >
                   <option value="">Automatic</option>
                   {options.map((m) => (
@@ -139,10 +137,10 @@ export function LanguageSpeechModels({ settings, onSave }: Props) {
                   Download it to talk in {lang.name}. Text chat works without it.
                 </p>
               )}
-            </li>
+            </div>
           );
         })}
-      </ul>
+      </div>
       {error && <p className="text-sm text-red-700">{error}</p>}
       {licenseFor && (
         <LicenseDialog

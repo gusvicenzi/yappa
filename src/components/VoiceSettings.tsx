@@ -9,19 +9,20 @@ import {
   type TtsInfo,
 } from "../lib/ipc";
 import { languageView } from "../lib/languages";
-import { Flag } from "./flags/Flag";
 
 interface Props {
   settings: Settings;
   onSave: (tts: Settings["tts"]) => Promise<void>;
+  /** Show only this language's voice (Settings → Languages). */
+  only: string;
 }
 
 /**
- * Tutor voice: auto-speak, then one row per learner language with its voice
- * engine (when there's a choice), voice and a preview. The speed slider shows
- * when some language's engine supports speed. Routing: Rust `tts::router`.
+ * Tutor voice for one learner language: its voice engine (when there's a
+ * choice), voice and a preview. The speed slider shows when that engine
+ * supports speed. Routing: Rust `tts::router`.
  */
-export function VoiceSettings({ settings, onSave }: Props) {
+export function VoiceSettings({ settings, onSave, only }: Props) {
   const tts = settings.tts;
   const [langs, setLangs] = useState<LearnerLanguage[]>([]);
   const [supported, setSupported] = useState<SupportedLanguage[]>([]);
@@ -40,11 +41,11 @@ export function VoiceSettings({ settings, onSave }: Props) {
   useEffect(() => {
     Promise.all([api.listLearnerLanguages(), api.listLanguages()])
       .then(([mine, all]) => {
-        setLangs(mine);
+        setLangs(mine.filter((l) => l.targetLang === only));
         setSupported(all);
       })
       .catch((e: unknown) => setLoadError(errorMessage(e)));
-  }, []);
+  }, [only]);
 
   // Voices depend on each language's engine, so reload when that changes.
   const engineKey = JSON.stringify(tts.engineByLang);
@@ -129,33 +130,19 @@ export function VoiceSettings({ settings, onSave }: Props) {
 
   return (
     <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={tts.autoSpeak}
-          onChange={(e) => void onSave({ ...tts, autoSpeak: e.target.checked })}
-          className="h-4 w-4 rounded border-slate-300"
-        />
-        Speak the tutor&apos;s replies out loud
-      </label>
-
       {loadError ? (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           {loadError}
         </p>
       ) : (
-        <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+        <div>
           {langs.map((l) => {
             const code = l.targetLang;
             const lang = languageView(supported, code);
             const info = infos[code];
             return (
-              <li key={code} className="space-y-1 px-3 py-2 text-sm">
+              <div key={code} className="space-y-1 text-sm">
                 <div className="flex items-center gap-2">
-                  <Flag flag={lang.flag} code={lang.code} />
-                  <label htmlFor={`voice-${code}`} className="w-24 shrink-0 font-medium">
-                    {lang.name}
-                  </label>
                   {info && info.engines.length > 1 && (
                     <select
                       aria-label={`Voice engine for ${lang.name}`}
@@ -174,6 +161,7 @@ export function VoiceSettings({ settings, onSave }: Props) {
                     <>
                       <select
                         id={`voice-${code}`}
+                        aria-label={`Voice for ${lang.name}`}
                         value={tts.voiceByLang[code] ?? ""}
                         onChange={(e) => pickVoice(code, e.target.value)}
                         className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
@@ -206,10 +194,10 @@ export function VoiceSettings({ settings, onSave }: Props) {
                 ) : (
                   info.error && <p className="text-xs text-amber-700">{info.error}</p>
                 )}
-              </li>
+              </div>
             );
           })}
-        </ul>
+        </div>
       )}
 
       {anySpeed && (

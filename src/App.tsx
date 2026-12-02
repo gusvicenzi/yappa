@@ -61,7 +61,7 @@ function App() {
   }, []);
 
   // Levels live per language; reload when the active one or its level changes
-  // (Settings edits the active language's level through the profile).
+  // (Settings → Languages changes levels, then reloads both).
   const activeLang = profile?.targetLang ?? null;
   const activeLevel = profile?.cefrLevel ?? null;
   useEffect(() => {
@@ -89,6 +89,17 @@ function App() {
 
   function activateOrToast(lang: string) {
     activate(lang).catch((e: unknown) => toast.error(errorMessage(e)));
+  }
+
+  /** Levels changed in Settings: the sidebar badges and the active level. */
+  async function refreshLanguages() {
+    try {
+      const [langs, p] = await Promise.all([api.listLearnerLanguages(), api.getProfile()]);
+      setLearnerLangs(langs);
+      setProfile(p);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   async function addLanguage(code: string, level: CefrLevel) {
@@ -285,9 +296,10 @@ function App() {
         <SettingsDialog
           settings={settings}
           profile={profile}
-          languageName={activeView?.name ?? null}
+          languages={languages}
           onSettingsChange={setSettings}
           onProfileChange={setProfile}
+          onLevelChange={() => void refreshLanguages()}
           onClose={() => setSettingsOpen(false)}
         />
       )}
