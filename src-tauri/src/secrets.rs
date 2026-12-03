@@ -50,7 +50,10 @@ fn entry(provider: &str) -> AppResult<keyring::Entry> {
 /// The stored key, or `None` when there isn't one.
 pub fn get(provider: &str) -> AppResult<Option<String>> {
     let id = known(provider)?;
-    if let Some(cached) = CACHE.lock().unwrap().get(id) {
+    // The lock is held across the keychain read: a second caller waits and
+    // then finds the answer here, instead of raising a prompt of its own.
+    let mut cache = CACHE.lock().unwrap();
+    if let Some(cached) = cache.get(id) {
         return Ok(cached.clone());
     }
     let key = match entry(id)?.get_password() {
@@ -59,7 +62,7 @@ pub fn get(provider: &str) -> AppResult<Option<String>> {
         // Not cached: a cancelled prompt shouldn't stick for the whole run.
         Err(e) => return Err(keychain_err(e)),
     };
-    CACHE.lock().unwrap().insert(id, key.clone());
+    cache.insert(id, key.clone());
     Ok(key)
 }
 
