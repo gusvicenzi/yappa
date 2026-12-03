@@ -188,7 +188,11 @@ async fn stream_reply(
     let history = messages::list(db, &session.id).await?;
     let mut chat = vec![ChatMessage {
         role: ChatRole::System,
-        content: prompt::tutor_system_prompt(&profile)?,
+        content: format!(
+            "{}\n\n{}",
+            prompt::tutor_system_prompt(&profile)?,
+            prompt::opening_section(&session.id)
+        ),
     }];
     chat.extend(to_chat_history(&history));
 
@@ -403,6 +407,34 @@ mod tests {
         let again = sessions::get(&pool, &s.id).await.unwrap();
         assert_eq!((again.ended_at, again.summary), (None, None));
         assert_eq!(messages::list(&pool, &s.id).await.unwrap().len(), 4);
+    }
+
+    /// `YAPPA_TEST_MODEL=<model> cargo test live_openings -- --ignored --nocapture`
+    /// prints how a few fresh sessions answer the same greeting.
+    #[tokio::test]
+    #[ignore = "needs a running Ollama"]
+    async fn live_openings() {
+        let llm = crate::llm::ollama::OllamaProvider::new("http://localhost:11434").unwrap();
+        let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let profile = profiles::ensure_default(&pool).await.unwrap();
+        for _ in 0..6 {
+            let s = sessions::create(
+                &pool,
+                sessions::NewSession {
+                    profile_id: &profile.id,
+                    target_lang: "en",
+                    llm_provider: "ollama",
+                    llm_model: &model,
+                },
+            )
+            .await
+            .unwrap();
+            let reply = text_turn(&pool, &llm, &s.id, "Hi, good morning.", None, |_| {})
+                .await
+                .unwrap();
+            println!("{}", reply.text);
+        }
     }
 
     /// Full turn against a real local Ollama with the real prompt:

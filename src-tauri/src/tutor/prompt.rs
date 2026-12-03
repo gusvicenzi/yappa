@@ -184,6 +184,51 @@ pub fn session_summary_prompt(
     Ok(prompt.replace(". \n", ".\n").trim().to_string())
 }
 
+/// Things the tutor can open a conversation with. Everyday and concrete, so
+/// they work at every level and in every language.
+const OPENING_TOPICS: &[&str] = &[
+    "food or something they cooked or ate recently",
+    "plans for the coming weekend",
+    "a film or series they watched",
+    "music they have been listening to",
+    "a place they would like to travel to",
+    "their neighborhood or home town",
+    "a hobby or something they like doing in their free time",
+    "sports or ways of staying active",
+    "an animal or pet",
+    "their morning or evening routine",
+    "the weather and the season where they are",
+    "a book, game or app they enjoy",
+    "work or studies",
+    "a favorite holiday or celebration",
+    "something they learned or tried recently",
+    "friends or family",
+    "a happy childhood memory",
+    "something they are looking forward to",
+];
+
+/// A section appended to the tutor prompt so conversations don't all open the
+/// same way. The topic is derived from the session id: it differs between
+/// sessions but stays put within one, with nothing extra to store.
+pub fn opening_section(session_id: &str) -> String {
+    format!(
+        "Opening the conversation:\n\
+         - You already know this learner, so never say it is nice or a pleasure to meet them. Don't just ask how their day is going.\n\
+         - If the learner only greets you, greet them back in a few words, then go straight to a question about this topic: {}.\n\
+         - As soon as the learner brings up something of their own, follow them and forget this topic.",
+        opening_topic(session_id)
+    )
+}
+
+/// FNV-1a over the id. Tiny and stable across builds, unlike the standard
+/// library's hasher, so a reopened conversation keeps its topic.
+fn opening_topic(session_id: &str) -> &'static str {
+    let hash = session_id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    OPENING_TOPICS[(hash % OPENING_TOPICS.len() as u64) as usize]
+}
+
 /// How to word a correction's explanation for the learner's level.
 fn explanation_guidance(cefr: &str) -> &'static str {
     match cefr {
@@ -266,6 +311,15 @@ mod tests {
         assert!(p.contains("Their native language is Portuguese."));
         assert!(p.contains("level is A2"));
         assert!(p.contains("simple everyday vocabulary"));
+    }
+
+    #[test]
+    fn opening_topic_is_stable_per_session_and_varies_between_them() {
+        assert_eq!(opening_section("abc"), opening_section("abc"));
+        let topics: std::collections::HashSet<_> = (0..200)
+            .map(|_| opening_topic(&uuid::Uuid::now_v7().to_string()))
+            .collect();
+        assert!(topics.len() > OPENING_TOPICS.len() / 2, "{topics:?}");
     }
 
     #[test]

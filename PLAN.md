@@ -154,6 +154,12 @@ Goal: native-sounding voices for every language, including Italian, from Google 
 
 **Try it:** add a Google Cloud API key in Settings → Models, pick "Google Cloud" for Italian under Languages, press ▶: a natural Italian voice. Remove the key and the engine says how to add it again.
 
+## M9 — Tutor variety
+
+Goal: conversations stop opening the same way.
+
+- [x] **M9.1** Give each session an opening topic, derived from its id, in a section appended to the tutor prompt, and tell the model to skip stock openers.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.
