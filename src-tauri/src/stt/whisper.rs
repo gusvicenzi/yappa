@@ -98,6 +98,13 @@ impl WhisperStt {
 
 #[async_trait]
 impl SttEngine for WhisperStt {
+    /// Drop the model while the process is still running normally. If it were
+    /// still loaded at exit, ggml's Metal cleanup (a C++ static destructor)
+    /// would find live GPU buffers and abort, and macOS reports a crash.
+    fn unload(&self) {
+        self.loaded.lock().unwrap_or_else(|p| p.into_inner()).take();
+    }
+
     fn id(&self) -> &'static str {
         ID
     }

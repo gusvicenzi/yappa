@@ -151,6 +151,16 @@ pub fn run() {
             commands::models::delete_model,
             commands::hardware::run_hardware_check,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Free the speech model before the process exits: left loaded, the
+            // Metal backend aborts in its exit-time cleanup ("Yappa quit
+            // unexpectedly" on every quit).
+            if let tauri::RunEvent::Exit = event
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                state.engines().stt.unload();
+            }
+        });
 }

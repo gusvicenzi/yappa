@@ -47,4 +47,8 @@ pub trait SttEngine: Send + Sync {
         lang: &str,
         model: &str,
     ) -> AppResult<Transcript>;
+
+    /// Free whatever the engine keeps loaded (a model in memory). Called when
+    /// the app quits; engines with nothing to free keep this default no-op.
+    fn unload(&self) {}
 }
