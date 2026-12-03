@@ -141,6 +141,15 @@ export function SettingsDialog({
     }
   }
 
+  async function saveTutor(tutor: Settings["tutor"]) {
+    setSaveError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, tutor }));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
   async function saveTts(tts: Settings["tts"]) {
     setSaveError(null);
     try {
@@ -268,6 +277,27 @@ export function SettingsDialog({
 
               <section className="space-y-3">
                 <h3 className="text-sm font-medium">Talking with the tutor</h3>
+                <div className="space-y-2">
+                  <label htmlFor="creativity" className="block text-sm">
+                    Tutor creativity
+                  </label>
+                  <select
+                    id="creativity"
+                    value={settings.tutor.creativity}
+                    onChange={(e) => void saveTutor({ creativity: Number(e.target.value) })}
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value={1}>1: Very predictable</option>
+                    <option value={2}>2: Predictable</option>
+                    <option value={3}>3: Balanced (default)</option>
+                    <option value={4}>4: Creative</option>
+                    <option value={5}>5: Very creative</option>
+                  </select>
+                  <p className="text-xs text-slate-500">
+                    Higher levels vary the tutor&apos;s replies more, but may stray further from
+                    your level.
+                  </p>
+                </div>
                 <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"

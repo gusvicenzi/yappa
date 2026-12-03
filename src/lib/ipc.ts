@@ -100,6 +100,8 @@ export interface Settings {
   /** Microphone (`InputDevice.id`); null = system default. */
   audio: { inputDevice: string | null };
   analysis: { explanationLanguage: ExplanationLanguage };
+  /** Rust `TutorSettings`. `creativity` is 1 (predictable) to 5 (creative). */
+  tutor: { creativity: number };
 }
 
 /**

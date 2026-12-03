@@ -159,6 +159,7 @@ Goal: native-sounding voices for every language, including Italian, from Google 
 Goal: conversations stop opening the same way.
 
 - [x] **M9.1** Give each session an opening topic, derived from its id, in a section appended to the tutor prompt, and tell the model to skip stock openers.
+- [x] **M9.2** Settings → General → "Tutor creativity" (1–5, default 3) maps to a tutor temperature of 0.5, 0.6, 0.7, 0.82 or 0.95 (`tutor.creativity`). Analysis and summaries keep their own fixed temperatures.
 
 ## Later (not scheduled)
 

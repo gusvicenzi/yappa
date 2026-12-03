@@ -16,6 +16,7 @@ use crate::db::profiles;
 use crate::db::sessions::{self, Session};
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
+use crate::settings;
 use crate::stt::{SttEngine, Word};
 use crate::tutor::language;
 use crate::tutor::sentences::SentenceSplitter;
@@ -29,7 +30,6 @@ pub const MAX_USER_TEXT: usize = 2_000;
 /// for local models; older context matters little for small talk.
 const HISTORY_LIMIT: usize = 30;
 
-const TEMPERATURE: f32 = 0.7;
 /// Tutor replies are 1–3 sentences (prompt v1); this only stops a runaway.
 const TUTOR_MAX_TOKENS: u32 = 400;
 
@@ -186,6 +186,8 @@ async fn stream_reply(
     // switched the active language.
     let profile = profiles::for_language(db, &session.profile_id, &session.target_lang).await?;
     let history = messages::list(db, &session.id).await?;
+    // Read per reply, so a new creativity level applies to open conversations.
+    let temperature = settings::load(db).await?.tutor.temperature();
     let mut chat = vec![ChatMessage {
         role: ChatRole::System,
         content: format!(
@@ -206,7 +208,7 @@ async fn stream_reply(
         .chat_stream(ChatRequest {
             model: session.llm_model.clone(),
             messages: chat,
-            temperature: Some(TEMPERATURE),
+            temperature: Some(temperature),
             max_tokens: Some(TUTOR_MAX_TOKENS),
         })
         .await?;

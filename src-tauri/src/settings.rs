@@ -34,6 +34,30 @@ pub struct Settings {
     pub audio: AudioSettings,
     /// Correction analysis and summaries (M6.8).
     pub analysis: AnalysisSettings,
+    pub tutor: TutorSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TutorSettings {
+    /// How varied the tutor's replies are, 1 (predictable) to 5 (creative).
+    pub creativity: u8,
+}
+
+impl Default for TutorSettings {
+    fn default() -> Self {
+        Self { creativity: 3 }
+    }
+}
+
+impl TutorSettings {
+    /// The LLM temperature for `creativity`. The range is kept narrow: lower
+    /// gets repetitive, higher drifts off level or off language on small
+    /// local models. Out-of-range values are clamped.
+    pub fn temperature(&self) -> f32 {
+        const BY_LEVEL: [f32; 5] = [0.5, 0.6, 0.7, 0.82, 0.95];
+        BY_LEVEL[usize::from(self.creativity.clamp(1, 5) - 1)]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -160,6 +184,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "setup" => serde_json::from_str(&json).map(|v| s.setup = v),
             "audio" => serde_json::from_str(&json).map(|v| s.audio = v),
             "analysis" => serde_json::from_str(&json).map(|v| s.analysis = v),
+            "tutor" => serde_json::from_str(&json).map(|v| s.tutor = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -210,6 +235,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("setup", serde_json::to_string(&s.setup)?),
         ("audio", serde_json::to_string(&s.audio)?),
         ("analysis", serde_json::to_string(&s.analysis)?),
+        ("tutor", serde_json::to_string(&s.tutor)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;
@@ -254,9 +280,21 @@ mod tests {
         s.tts.engine_by_lang.insert("es".into(), "system".into());
         s.analysis.explanation_language = ExplanationLanguage::Native;
         s.tts.voice_by_lang.insert("es".into(), "Paulina".into());
+        s.tutor.creativity = 5;
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);
+    }
+
+    #[test]
+    fn creativity_maps_to_a_safe_temperature_range() {
+        let at = |creativity| TutorSettings { creativity }.temperature();
+        assert_eq!(
+            [at(1), at(2), at(3), at(4), at(5)],
+            [0.5, 0.6, 0.7, 0.82, 0.95]
+        );
+        assert_eq!(TutorSettings::default().temperature(), 0.7);
+        assert_eq!((at(0), at(200)), (0.5, 0.95));
     }
 
     #[tokio::test]

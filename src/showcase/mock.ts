@@ -55,6 +55,7 @@ let settings: Settings = {
   setup: { completed: true, preset: "balanced" },
   audio: { inputDevice: null },
   analysis: { explanationLanguage: "auto" },
+  tutor: { creativity: 3 },
 };
 
 let profile: Profile = {
