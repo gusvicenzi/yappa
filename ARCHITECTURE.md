@@ -14,7 +14,7 @@ Yappa is a desktop app for practicing spoken conversation with an AI tutor. It i
 │ tutor/     ── TurnOrchestrator: STT → LLM stream → sentence split → TTS      │
 │     │         prompts, CEFR adaptation, analysis (corrections) pipeline      │
 │     ├── llm/   trait LlmProvider   → OllamaProvider                          │
-│     ├── stt/   trait SttEngine     → WhisperStt (whisper-rs, Metal)          │
+│     ├── stt/   trait SttEngine     → WhisperStt (whisper-rs, Metal on macOS) │
 │     ├── tts/   trait TtsEngine     → OllamaTts (/v1/audio/speech, Phonon)    │
 │     ├── audio/ capture (cpal thread + resample to 16 kHz) · playback (rodio) │
 │     ├── models/ download manager (HTTP, sha256, license gate)                │
@@ -467,6 +467,13 @@ Refinement rationale:
 Tutor models are listed read-only from Ollama (size, parameters, "In use"), with `ollama rm` for removal: Ollama owns those files.
 
 **Errors and status (M5.6).** Errors from user actions (a failed turn, a failed download, a TTS error) show as toasts from `lib/toast.ts`, a small global store that any handler can push to, rendered by `<Toaster />`. Errors that replace a page's content (a page that couldn't load) stay inline. `useLlmStatus` in `LlmBanner.tsx` calls `check_llm` on start, on window focus, after a failed turn, and every 5 s while the provider is down. While it's down, a banner above the main area says so, with the provider's own reason and a Retry button; it clears itself once Ollama answers.
+
+## Builds and releases (M10)
+
+- **Platforms:** macOS Apple Silicon and Windows x64. `whisper-rs`'s `metal` feature is enabled only under `[target.'cfg(target_os = "macos")'.dependencies]` (Cargo merges it with the base entry), so Windows builds whisper.cpp for the CPU. GPU Whisper on Windows (`vulkan`/`cuda`) is a later option. macOS-only code (`say`, Voice Processing I/O, mic transport type) is behind `cfg(target_os = "macos")` with fallbacks elsewhere.
+- **CI** (`.github/workflows/ci.yml`): frontend typecheck, lint and format on Ubuntu; `cargo fmt --check`, `clippy -D warnings` and `cargo test` on `macos-latest` and `windows-latest`. Node 24 (the last line that ships Corepack). The Rust jobs run `yarn build` first, since `generate_context!` needs `dist/`.
+- **Releases** (`.github/workflows/release.yml`): a `v*` tag runs `tauri-apps/tauri-action` on both runners (`--bundles dmg` / `--bundles nsis`) and uploads to a draft GitHub Release named after `tauri.conf.json`'s version. With the repo public, hosted runners and release assets cost nothing.
+- **Signing:** none yet. macOS builds are ad-hoc signed (`APPLE_SIGNING_IDENTITY=-`), so Gatekeeper asks for "Open Anyway" but doesn't call the app damaged; Windows shows SmartScreen. Later: Developer ID + notarization (secrets in the workflow) and Azure Trusted Signing.
 
 ## Licensing watch-list
 
