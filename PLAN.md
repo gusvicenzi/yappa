@@ -166,7 +166,7 @@ Goal: conversations stop opening the same way.
 Goal: anyone can download a macOS or Windows build from GitHub Releases.
 
 - [x] **M10.1** Enable whisper-rs `metal` only on macOS, so whisper.cpp builds for the CPU on Windows.
-- [ ] **M10.2** CI workflow: frontend checks on Ubuntu; `cargo fmt`, `clippy -D warnings` and `cargo test` on macOS and Windows.
+- [x] **M10.2** CI workflow: frontend checks on Ubuntu; `cargo fmt`, `clippy -D warnings` and `cargo test` on macOS and Windows.
 - [ ] **M10.3** Release workflow: a `v*` tag builds the `.dmg` (ad-hoc signed) and the NSIS installer into a draft GitHub Release. README: install steps for unsigned builds, Windows build requirements, how to release.
 - [ ] **M10.4** 🙋 Make the repo public, get CI green on Windows (fix whatever the `not(macos)` paths turn up), tag `v0.1.0`, and smoke-test both installers on real machines: Ollama, mic permission, Whisper download, keychain.
 
