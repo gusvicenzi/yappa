@@ -9,9 +9,10 @@ import {
 } from "react";
 import { api, errorMessage, type Message, type TurnEvent, type VadState } from "../lib/ipc";
 import { toast } from "../lib/toast";
-import { cachedTranslation, fetchTranslation } from "../lib/translations";
+import { cachedTranslation, fetchTranslation, type WordRange } from "../lib/translations";
 import { CorrectionsPanel } from "./CorrectionsPanel";
 import { PushToTalk } from "./PushToTalk";
+import { TranslatableText } from "./TranslatableText";
 import { TranslationPopover } from "./TranslationPopover";
 
 interface Props {
@@ -48,7 +49,11 @@ interface WordView {
 /** The open translation popup. */
 interface Popover {
   anchor: HTMLElement;
-  content: "noLanguage";
+  content:
+    | { type: "noLanguage" }
+    | { type: "loading" }
+    | { type: "text"; text: string }
+    | { type: "problem"; text: string };
 }
 
 export function ChatView({
@@ -156,7 +161,9 @@ export function ChatView({
 
   async function toggleTranslation(messageId: string, button: HTMLElement) {
     if (nativeLang === "und") {
-      setPopover((p) => (p?.anchor === button ? null : { anchor: button, content: "noLanguage" }));
+      setPopover(
+        popover?.anchor === button ? null : { anchor: button, content: { type: "noLanguage" } },
+      );
       return;
     }
     const cached = cachedTranslation(nativeLang, messageId) !== undefined;
@@ -181,6 +188,26 @@ export function ChatView({
       const hidden = row.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
       if (hidden > -12) list.scrollTop += hidden + 12;
     });
+  }
+
+  async function translateWord(messageId: string, range: WordRange, word: HTMLElement) {
+    if (popover?.anchor === word) return closePopover(); // clicked again
+    const show = (content: Popover["content"]) => setPopover({ anchor: word, content });
+    if (nativeLang === "und") return show({ type: "noLanguage" });
+    const cached = cachedTranslation(nativeLang, messageId, range);
+    if (cached !== undefined) return show({ type: "text", text: cached });
+    if (busy) return show({ type: "problem", text: "Try again after this turn." });
+
+    const loading: Popover = { anchor: word, content: { type: "loading" } };
+    setPopover(loading);
+    // Only fill in this popup: it may be closed, or another word's, by now.
+    const finish = (next: Popover | null) => setPopover((p) => (p === loading ? next : p));
+    try {
+      const text = await fetchTranslation(nativeLang, messageId, range);
+      finish(text === null ? null : { anchor: word, content: { type: "text", text } });
+    } catch (e) {
+      finish({ anchor: word, content: { type: "problem", text: errorMessage(e) } });
+    }
   }
 
   function stopSpeaking() {
@@ -418,6 +445,11 @@ export function ChatView({
                   onTranslate={
                     translatable ? (button) => void toggleTranslation(m.id, button) : undefined
                   }
+                  onWordClick={
+                    translatable
+                      ? (range, word) => void translateWord(m.id, range, word)
+                      : undefined
+                  }
                   // The model is busy with the turn; open ones can still be toggled.
                   translateDisabled={translating[m.id] || (busy && translation === undefined)}
                   onReplay={m.role === "tutor" && !busy ? () => replay(m.id) : undefined}
@@ -480,17 +512,27 @@ export function ChatView({
       <CorrectionsPanel sessionId={sessionId} messages={messages} />
       {popover && (
         <TranslationPopover anchor={popover.anchor} onClose={closePopover}>
-          <p>Choose your native language to see translations.</p>
-          <button
-            type="button"
-            onClick={() => {
-              closePopover();
-              onOpenSettings();
-            }}
-            className="mt-1 font-medium text-indigo-300 hover:text-indigo-200"
-          >
-            Open Settings
-          </button>
+          {popover.content.type === "noLanguage" ? (
+            <>
+              <p>Choose your native language to see translations.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  closePopover();
+                  onOpenSettings();
+                }}
+                className="mt-1 font-medium text-indigo-300 hover:text-indigo-200"
+              >
+                Open Settings
+              </button>
+            </>
+          ) : popover.content.type === "loading" ? (
+            <span className="animate-pulse">…</span>
+          ) : (
+            <span className={popover.content.type === "problem" ? "text-slate-300" : ""}>
+              {popover.content.text}
+            </span>
+          )}
         </TranslationPopover>
       )}
     </div>
@@ -506,6 +548,7 @@ function Bubble({
   translating,
   onTranslate,
   translateDisabled,
+  onWordClick,
   onReplay,
   nextReplaySlow,
 }: {
@@ -519,6 +562,8 @@ function Bubble({
   /** Shows a translate button next to the bubble when set. */
   onTranslate?: (button: HTMLElement) => void;
   translateDisabled?: boolean;
+  /** Makes each word of the text clickable when set. */
+  onWordClick?: (range: WordRange, word: HTMLElement) => void;
   /** Shown as a small replay button next to the bubble when set. */
   onReplay?: () => void;
   nextReplaySlow?: boolean;
@@ -535,6 +580,8 @@ function Bubble({
           <span className="animate-pulse text-slate-400">…</span>
         ) : words && words.length > 0 ? (
           <SpokenText words={words} />
+        ) : onWordClick ? (
+          <TranslatableText text={text} onWordClick={onWordClick} />
         ) : (
           text
         )}
