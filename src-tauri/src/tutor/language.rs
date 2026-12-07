@@ -476,7 +476,7 @@ pub const GERMAN: LanguagePack = LanguagePack {
 {"corrections":[{"kind":"grammar","original":"Am Samstag ich bin","suggestion":"Am Samstag bin ich","explanation":"Im Hauptsatz steht das Verb an zweiter Stelle: 'Am Samstag bin ich'.","severity":2,"pattern_key":"verb_second","pattern_description":"Verb in second place in main clauses"},{"kind":"grammar","original":"mit meine Freunde","suggestion":"mit meinen Freunden","explanation":"Nach 'mit' kommt immer der Dativ: 'mit meinen Freunden'.","severity":2,"pattern_key":"preposition_case","pattern_description":"Case after prepositions"},{"kind":"grammar","original":"dass der Film war super","suggestion":"dass der Film super war","explanation":"Nach 'dass' steht das Verb am Ende: 'dass der Film super war'.","severity":2,"pattern_key":"subordinate_word_order","pattern_description":"Verb at the end after dass, wenn, ob, weil"},{"kind":"grammar","original":"haben wir nach Hause gefahren","suggestion":"sind wir nach Hause gefahren","explanation":"'Fahren' ist hier eine Bewegung zu einem Ziel und bildet das Perfekt mit 'sein'.","severity":2,"pattern_key":"auxiliary_haben_sein","pattern_description":"Haben or sein in the Perfekt"}],"topics":[{"name":"Kinoabend","category":"hobbies"}],"vocabulary":[{"word":"Samstag","lemma":"Samstag","misused":false},{"word":"Freunde","lemma":"Freund","misused":true},{"word":"Kino","lemma":"Kino","misused":false},{"word":"gegangen","lemma":"gehen","misused":false},{"word":"Film","lemma":"Film","misused":false},{"word":"super","lemma":"super","misused":false},{"word":"gefahren","lemma":"fahren","misused":true}]}"#,
     preferred_tts: "system",
     system_voice_locales: &["de-DE"],
-    phonon_model: None,
+    phonon_model: Some("phonon:de"),
     phonon_accent: None,
 };
 
