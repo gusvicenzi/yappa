@@ -185,6 +185,17 @@ Goal: German (`de`) as a fifth practice language: standard German from Germany, 
 
 **Try it:** add German (B1) and say "Morgen ich fahre mit den Bus nach Berlin". You get a short German reply in a German voice, corrections for word order and case, and "Bus" with a capital B on the Progress page.
 
+## M12 — Translate tutor messages
+
+Goal: a learner who doesn't understand the tutor can read the message, or one word of it, in their native language. It uses the conversation's own model, and translations are kept only while the app runs.
+
+- [x] **M12.1** `tutor/translate.rs`, two prompts, and the commands `translate_message(message_id)` and `translate_word(message_id, start, end)`. A translation goes ahead of the correction analysis (`AnalysisWorker::run_first`), and a new turn drops it.
+- [ ] **M12.2** A language icon button beside each tutor bubble shows or hides the translation under the original text.
+- [ ] **M12.3** Click a word in a tutor message: a small popup shows its meaning in that sentence. Clicking elsewhere closes it.
+- [ ] **M12.4** Quality pass: `live_translate` on gemma4:12b-mlx and ornith:9b, then docs.
+
+**Try it:** with Portuguese as your native language, chat in German. Click the icon beside a reply to read it in Portuguese, then click a word to see its meaning and click elsewhere to close it.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.

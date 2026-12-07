@@ -7,7 +7,7 @@
 //! It is also nudged once at startup, which re-runs anything left `pending`
 //! when the app last quit. Analysis waits until the tutor's reply is done,
 //! so it doesn't compete with the reply stream for the local model, and a
-//! new turn `interrupt()`s it: the local model serves one request at a time,
+//! new turn drops it (`begin_turn()`): the local model serves one request at a time,
 //! so the tutor would otherwise wait behind it (a hung analysis once froze
 //! the chat for 2 minutes). An interrupted message stays `pending` and is
 //! redone at the next nudge.
@@ -174,6 +174,7 @@ pub async fn process_pending(
 pub struct AnalysisWorker {
     wake: Arc<Notify>,
     pause: Arc<Notify>,
+    turn: Arc<Notify>,
 }
 
 impl AnalysisWorker {
@@ -182,10 +183,34 @@ impl AnalysisWorker {
         self.wake.notify_one();
     }
 
-    /// A turn is starting: drop the analysis or summary in progress (which
-    /// closes its request to the model). Nothing is lost: the message stays
-    /// `pending` until the next `nudge`. Does nothing while idle.
-    pub fn interrupt(&self) {
+    /// A turn is starting: drop everything else that's using the model, so
+    /// the tutor's reply never waits. `nudge` once the turn is over.
+    pub fn begin_turn(&self) {
+        self.interrupt();
+        self.turn.notify_waiters();
+    }
+
+    /// Run a short model request the learner is waiting for (a translation,
+    /// M12) ahead of the analysis, which is redone afterwards. A turn still
+    /// comes first: if one starts, `request` is dropped and this returns `None`.
+    pub async fn run_first<T>(&self, request: impl Future<Output = T>) -> Option<T> {
+        // Created before anything else, so a turn at any point counts.
+        let turn = self.turn.notified();
+        self.interrupt();
+        tokio::select! {
+            result = request => {
+                self.nudge();
+                Some(result)
+            }
+            // No nudge: the turn does that when it's over.
+            () = turn => None,
+        }
+    }
+
+    /// Drop the analysis or summary in progress (which closes its request to
+    /// the model). Nothing is lost: the message stays `pending` until the
+    /// next `nudge`. Does nothing while idle.
+    fn interrupt(&self) {
         // `notify_waiters` only wakes a batch that's running now; unlike
         // `notify_one`, it doesn't store a wake-up for the next batch.
         self.pause.notify_waiters();
@@ -454,7 +479,7 @@ mod tests {
         while llm.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
-        worker.interrupt(); // the learner's next turn starts
+        worker.begin_turn(); // the learner's next turn starts
         let m = messages::list(&pool, &s.id).await.unwrap().remove(0);
         assert_eq!(m.analysis_status, AnalysisStatus::Pending, "kept for later");
 
@@ -477,11 +502,49 @@ mod tests {
             },
             |_| {},
         ));
-        worker.interrupt();
+        worker.begin_turn();
         let id = pending_message(&pool, &s.id, "she don't").await;
         worker.nudge();
         let e = rx.recv().await.unwrap();
         assert_eq!(e.message_id, id, "no stored interrupt cancelled this batch");
+    }
+
+    #[tokio::test]
+    async fn run_first_pauses_the_analysis_and_it_is_redone_after() {
+        let (pool, s) = sessions::tests::setup().await;
+        let id = pending_message(&pool, &s.id, "she don't").await;
+        let llm = Arc::new(HangsOnceLlm::default());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = AnalysisWorker::default();
+        let for_worker = llm.clone();
+        tokio::spawn(worker.run(
+            pool.clone(),
+            move || for_worker.clone() as Arc<dyn LlmProvider>,
+            move |e| {
+                let _ = tx.send(e);
+            },
+            |_| {},
+        ));
+        while llm.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(worker.run_first(async { 42 }).await, Some(42));
+        // No nudge here: `run_first` restarts the analysis itself.
+        let e = rx.recv().await.unwrap();
+        assert_eq!((e.message_id, e.status), (id, AnalysisStatus::Done));
+    }
+
+    #[tokio::test]
+    async fn a_turn_drops_a_run_first_request() {
+        let worker = AnalysisWorker::default();
+        let turn = worker.clone();
+        let (result, ()) =
+            tokio::join!(worker.run_first(std::future::pending::<()>()), async move {
+                turn.begin_turn()
+            });
+        assert_eq!(result, None);
+        // An earlier turn doesn't cancel the next request.
+        assert_eq!(worker.run_first(async { 1 }).await, Some(1));
     }
 
     /// Full pipeline against local Ollama: pending message → worker → DB rows.

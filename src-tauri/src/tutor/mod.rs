@@ -12,3 +12,4 @@ pub mod sanitize;
 pub mod sentences;
 pub mod speech;
 pub mod summary;
+pub mod translate;
