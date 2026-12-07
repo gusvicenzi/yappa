@@ -29,6 +29,9 @@ pub struct LanguagePack {
     /// Lowercase words that end with a `.` without ending the sentence
     /// (used by the sentence splitter that feeds TTS).
     pub abbreviations: &'static [&'static str],
+    /// True when ordinals are written with a dot ("am 3. Oktober"), so a dot
+    /// after a 1–2 digit number doesn't end the sentence.
+    pub ordinal_dot: bool,
     /// Spoken by the voice preview (Settings → Tutor voice ▶).
     pub voice_sample: &'static str,
     /// Variety and register for the tutor prompt, e.g. "Use neutral Latin
@@ -117,6 +120,7 @@ pub const ENGLISH: LanguagePack = LanguagePack {
         "approx", "vol", "fig", "inc", "ltd", "co", "jan", "feb", "mar", "apr", "jun", "jul",
         "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m", "u.s", "u.k",
     ],
+    ordinal_dot: false,
     voice_sample: "Hi! I'm your English tutor. What would you like to talk about today?",
     tutor_notes: "",
     own_patterns: &[
@@ -194,6 +198,7 @@ pub const SPANISH: LanguagePack = LanguagePack {
         "sr", "sra", "srta", "dr", "dra", "ud", "uds", "etc", "pág", "núm", "aprox", "av", "p.ej",
         "ee.uu",
     ],
+    ordinal_dot: false,
     voice_sample: "¡Hola! Vamos a practicar español juntos. ¿De qué te gustaría hablar hoy?",
     tutor_notes: "Use neutral Latin American Spanish: tú with the learner, and ustedes, never vosotros.",
     own_patterns: &[
@@ -256,6 +261,7 @@ pub const PORTUGUESE_BR: LanguagePack = LanguagePack {
         "sr", "sra", "srta", "dr", "dra", "prof", "profa", "etc", "pág", "núm", "av", "p.ex",
         "v.ex", "aprox", "obs",
     ],
+    ordinal_dot: false,
     voice_sample: "Oi! Vamos praticar português juntos. Sobre o que você quer conversar hoje?",
     tutor_notes: "Use você with the learner; a gente is fine. Keep it colloquial but correct.",
     own_patterns: &[
@@ -323,6 +329,7 @@ pub const ITALIAN: LanguagePack = LanguagePack {
     abbreviations: &[
         "sig", "sigg", "dott", "dr", "prof", "ing", "avv", "ecc", "pag", "p.es", "ca",
     ],
+    ordinal_dot: false,
     voice_sample: "Ciao! Facciamo un po' di pratica di italiano insieme. Di cosa ti piacerebbe parlare oggi?",
     tutor_notes: "Use standard Italian and tu with the learner. Keep it natural and conversational.",
     own_patterns: &[
@@ -390,7 +397,10 @@ pub const GERMAN: LanguagePack = LanguagePack {
     abbreviations: &[
         "hr", "fr", "dr", "prof", "nr", "str", "st", "tel", "ca", "bzw", "usw", "evtl", "ggf",
         "inkl", "vgl", "sog", "mio", "mrd", "z.b", "d.h", "u.a", "z.t",
+        // The lowercase letters of the spaced forms: "z. B.", "d. h.", "u. a."
+        "z", "h", "a",
     ],
+    ordinal_dot: true,
     voice_sample: "Hallo! Lass uns zusammen Deutsch üben. Worüber möchtest du heute sprechen?",
     tutor_notes: "Use standard German as spoken in Germany and du with the learner. Keep it natural and conversational.",
     own_patterns: &[

@@ -570,9 +570,9 @@ fn normalize_key(key: &str) -> String {
 }
 
 /// Punctuation that can lead or trail a word: ASCII plus Spanish inverted
-/// marks and guillemets (`¿Dónde`, `«casa»`).
+/// marks, guillemets and curly quotes (`¿Dónde`, `«casa»`, `„Haus“`).
 fn is_edge_punctuation(c: char) -> bool {
-    c.is_ascii_punctuation() || matches!(c, '¿' | '¡' | '«' | '»')
+    c.is_ascii_punctuation() || matches!(c, '¿' | '¡' | '«' | '»' | '„' | '“' | '”')
 }
 
 /// Lowercase, keep letters/digits/apostrophes, collapse the rest to single
