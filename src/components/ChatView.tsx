@@ -9,14 +9,22 @@ import {
 } from "react";
 import { api, errorMessage, type Message, type TurnEvent, type VadState } from "../lib/ipc";
 import { toast } from "../lib/toast";
+import { cachedTranslation, fetchTranslation, type WordRange } from "../lib/translations";
 import { CorrectionsPanel } from "./CorrectionsPanel";
 import { PushToTalk } from "./PushToTalk";
+import { TranslatableText } from "./TranslatableText";
+import { TranslationPopover } from "./TranslationPopover";
 
 interface Props {
   sessionId: string;
   model: string;
   /** The session's language, for the input placeholder ("Spanish"). */
   languageName: string;
+  /** The session's language code. */
+  targetLang: string;
+  /** What tutor messages are translated into; "und" when not set. */
+  nativeLang: string;
+  onOpenSettings: () => void;
   /** Called after each completed turn (to refresh the session list). */
   onTurnDone: () => void;
   /** Called when a turn fails (App re-checks whether the LLM is reachable). */
@@ -38,10 +46,23 @@ interface WordView {
   confidence: number;
 }
 
+/** The open translation popup. */
+interface Popover {
+  anchor: HTMLElement;
+  content:
+    | { type: "noLanguage" }
+    | { type: "loading" }
+    | { type: "text"; text: string }
+    | { type: "problem"; text: string };
+}
+
 export function ChatView({
   sessionId,
   model,
   languageName,
+  targetLang,
+  nativeLang,
+  onOpenSettings,
   onTurnDone,
   onTurnFailed,
   onBusyChange,
@@ -126,6 +147,67 @@ export function ChatView({
     api
       .replayMessage(messageId, count % 2 === 1)
       .catch((e: unknown) => toast.error(errorMessage(e)));
+  }
+
+  // ---- Translations (M12) ----
+
+  /** Nothing to translate for someone practicing their own language. */
+  const canTranslate = nativeLang !== targetLang.split("-")[0];
+  /** Tutor messages whose translation is open, and those being fetched. */
+  const [translated, setTranslated] = useState<Record<string, boolean>>({});
+  const [translating, setTranslating] = useState<Record<string, boolean>>({});
+  const [popover, setPopover] = useState<Popover | null>(null);
+  const closePopover = useCallback(() => setPopover(null), []);
+
+  async function toggleTranslation(messageId: string, button: HTMLElement) {
+    if (nativeLang === "und") {
+      setPopover(
+        popover?.anchor === button ? null : { anchor: button, content: { type: "noLanguage" } },
+      );
+      return;
+    }
+    const cached = cachedTranslation(nativeLang, messageId) !== undefined;
+    const open = !(cached && translated[messageId]);
+    setTranslated((t) => ({ ...t, [messageId]: open }));
+    if (!open) return;
+    if (!cached) {
+      setTranslating((t) => ({ ...t, [messageId]: true }));
+      try {
+        await fetchTranslation(nativeLang, messageId);
+      } catch (e) {
+        toast.error(errorMessage(e));
+      } finally {
+        setTranslating((t) => ({ ...t, [messageId]: false }));
+      }
+    }
+    // The bubble grew: scroll the list (only) if its end is now out of view.
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      const row = button.parentElement;
+      if (!list || !row) return;
+      const hidden = row.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
+      if (hidden > -12) list.scrollTop += hidden + 12;
+    });
+  }
+
+  async function translateWord(messageId: string, range: WordRange, word: HTMLElement) {
+    if (popover?.anchor === word) return closePopover(); // clicked again
+    const show = (content: Popover["content"]) => setPopover({ anchor: word, content });
+    if (nativeLang === "und") return show({ type: "noLanguage" });
+    const cached = cachedTranslation(nativeLang, messageId, range);
+    if (cached !== undefined) return show({ type: "text", text: cached });
+    if (busy) return show({ type: "problem", text: "Try again after this turn." });
+
+    const loading: Popover = { anchor: word, content: { type: "loading" } };
+    setPopover(loading);
+    // Only fill in this popup: it may be closed, or another word's, by now.
+    const finish = (next: Popover | null) => setPopover((p) => (p === loading ? next : p));
+    try {
+      const text = await fetchTranslation(nativeLang, messageId, range);
+      finish(text === null ? null : { anchor: word, content: { type: "text", text } });
+    } catch (e) {
+      finish({ anchor: word, content: { type: "problem", text: errorMessage(e) } });
+    }
   }
 
   function stopSpeaking() {
@@ -349,16 +431,32 @@ export function ChatView({
                   : "Say hello! Hold the talk button (or Space) and speak, or type below."}
               </p>
             )}
-            {messages.map((m) => (
-              <Bubble
-                key={m.id}
-                role={m.role}
-                text={m.text}
-                words={words[m.id]}
-                onReplay={m.role === "tutor" && !busy ? () => replay(m.id) : undefined}
-                nextReplaySlow={(replays[m.id] ?? 0) % 2 === 1}
-              />
-            ))}
+            {messages.map((m) => {
+              const translatable = canTranslate && m.role === "tutor";
+              const translation = cachedTranslation(nativeLang, m.id);
+              return (
+                <Bubble
+                  key={m.id}
+                  role={m.role}
+                  text={m.text}
+                  words={words[m.id]}
+                  translation={translatable && translated[m.id] ? translation : undefined}
+                  translating={translating[m.id]}
+                  onTranslate={
+                    translatable ? (button) => void toggleTranslation(m.id, button) : undefined
+                  }
+                  onWordClick={
+                    translatable
+                      ? (range, word) => void translateWord(m.id, range, word)
+                      : undefined
+                  }
+                  // The model is busy with the turn; open ones can still be toggled.
+                  translateDisabled={translating[m.id] || (busy && translation === undefined)}
+                  onReplay={m.role === "tutor" && !busy ? () => replay(m.id) : undefined}
+                  nextReplaySlow={(replays[m.id] ?? 0) % 2 === 1}
+                />
+              );
+            })}
             {phase === "recording" && <StatusBubble mine text="Listening…" />}
             {phase === "listening" && !speaking && (
               <p className="py-1 text-center text-xs text-slate-400">
@@ -412,6 +510,31 @@ export function ChatView({
         </form>
       </section>
       <CorrectionsPanel sessionId={sessionId} messages={messages} />
+      {popover && (
+        <TranslationPopover anchor={popover.anchor} onClose={closePopover}>
+          {popover.content.type === "noLanguage" ? (
+            <>
+              <p>Choose your native language to see translations.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  closePopover();
+                  onOpenSettings();
+                }}
+                className="mt-1 font-medium text-indigo-300 hover:text-indigo-200"
+              >
+                Open Settings
+              </button>
+            </>
+          ) : popover.content.type === "loading" ? (
+            <span className="animate-pulse">…</span>
+          ) : (
+            <span className={popover.content.type === "problem" ? "text-slate-300" : ""}>
+              {popover.content.text}
+            </span>
+          )}
+        </TranslationPopover>
+      )}
     </div>
   );
 }
@@ -421,6 +544,11 @@ function Bubble({
   text,
   words,
   pending,
+  translation,
+  translating,
+  onTranslate,
+  translateDisabled,
+  onWordClick,
   onReplay,
   nextReplaySlow,
 }: {
@@ -428,6 +556,14 @@ function Bubble({
   text: string;
   words?: WordView[];
   pending?: boolean;
+  /** Shown under the text when set. */
+  translation?: string;
+  translating?: boolean;
+  /** Shows a translate button next to the bubble when set. */
+  onTranslate?: (button: HTMLElement) => void;
+  translateDisabled?: boolean;
+  /** Makes each word of the text clickable when set. */
+  onWordClick?: (range: WordRange, word: HTMLElement) => void;
   /** Shown as a small replay button next to the bubble when set. */
   onReplay?: () => void;
   nextReplaySlow?: boolean;
@@ -444,10 +580,50 @@ function Bubble({
           <span className="animate-pulse text-slate-400">…</span>
         ) : words && words.length > 0 ? (
           <SpokenText words={words} />
+        ) : onWordClick ? (
+          <TranslatableText text={text} onWordClick={onWordClick} />
         ) : (
           text
         )}
+        {(translating || translation) && (
+          <p
+            dir="auto"
+            aria-live="polite"
+            className="mt-1.5 border-t border-slate-200 pt-1.5 text-sm text-slate-500"
+          >
+            {translating ? <span className="animate-pulse">…</span> : translation}
+          </p>
+        )}
       </div>
+      {onTranslate && (
+        <button
+          type="button"
+          onClick={(e) => onTranslate(e.currentTarget)}
+          disabled={translateDisabled}
+          aria-label={translation ? "Hide translation" : "Translate"}
+          aria-pressed={!!translation}
+          className={`mb-1 flex h-7 shrink-0 items-center rounded-full border px-2 disabled:opacity-50 ${
+            translation
+              ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+              : "border-slate-200 bg-white text-slate-500 enabled:hover:bg-slate-50 enabled:hover:text-indigo-600"
+          }`}
+        >
+          {/* "文A", the usual translate sign. */}
+          <svg
+            aria-hidden
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-3.5 w-3.5"
+          >
+            <path d="M2 4.5h9M6.5 2.5v2M9 4.5c-.8 3.2-3 6-6.5 7.5M4.2 7.2c1 2 2.6 3.5 4.6 4.5" />
+            <path d="m9.5 17.5 4-9 4 9M10.9 14.5h5.2" />
+          </svg>
+        </button>
+      )}
       {onReplay && (
         <button
           type="button"

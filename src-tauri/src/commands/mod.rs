@@ -16,4 +16,5 @@ pub mod secrets;
 pub mod sessions;
 pub mod settings;
 pub mod speech;
+pub mod translate;
 pub mod voice;

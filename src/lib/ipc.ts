@@ -481,6 +481,15 @@ export const api = {
   /** Say a tutor message again; `slow` = 0.75× speed, same pitch. Stops anything playing. */
   replayMessage: (messageId: string, slow: boolean) =>
     invoke<void>("replay_message", { messageId, slow }),
+  /**
+   * A tutor message in the learner's native language. Null when a turn
+   * started meanwhile: the tutor's reply gets the model first.
+   */
+  translateMessage: (messageId: string) =>
+    invoke<string | null>("translate_message", { messageId }),
+  /** What the word at `start..end` (string offsets) means in that message. */
+  translateWord: (messageId: string, start: number, end: number) =>
+    invoke<string | null>("translate_word", { messageId, start, end }),
 
   /**
    * The speech model is checked against the session's language.

@@ -145,6 +145,8 @@ pub fn run() {
             commands::speech::preview_voice,
             commands::speech::replay_message,
             commands::chat::send_text_message,
+            commands::translate::translate_message,
+            commands::translate::translate_word,
             commands::models::list_models,
             commands::models::get_models_overview,
             commands::models::download_model,

@@ -8,13 +8,16 @@
 use serde::{Deserialize, Serialize};
 
 use crate::db::profiles::Profile;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::tutor::analysis::KnownPattern;
 use crate::tutor::language::{self, LanguagePack};
 
 const TUTOR_SYSTEM_V1: &str = include_str!("../../prompts/tutor_system_v1.md");
 const ANALYSIS_V1: &str = include_str!("../../prompts/analysis_v1.md");
 const SESSION_SUMMARY_V1: &str = include_str!("../../prompts/session_summary_v1.md");
+
+const TRANSLATE_MESSAGE_V1: &str = include_str!("../../prompts/translate_message_v1.md");
+const TRANSLATE_WORD_V1: &str = include_str!("../../prompts/translate_word_v1.md");
 
 /// Version tag for the prompt, for logs and future A/B comparisons.
 pub const TUTOR_PROMPT_VERSION: &str = "tutor_system_v1";
@@ -199,6 +202,30 @@ pub fn session_summary_prompt(
     Ok(prompt.replace(". \n", ".\n").trim().to_string())
 }
 
+/// System prompt for translating a whole tutor message (M12).
+pub fn translate_message_prompt(profile: &Profile) -> AppResult<String> {
+    translation_prompt(TRANSLATE_MESSAGE_V1, profile)
+}
+
+/// System prompt for the meaning of one word, marked `[[like this]]` (M12).
+pub fn translate_word_prompt(profile: &Profile) -> AppResult<String> {
+    translation_prompt(TRANSLATE_WORD_V1, profile)
+}
+
+fn translation_prompt(template: &str, profile: &Profile) -> AppResult<String> {
+    let target = target_pack(profile)?;
+    let native = native_name(profile, &target).ok_or_else(|| {
+        AppError::Invalid(
+            "translations need a native language other than the one you practice".into(),
+        )
+    })?;
+    Ok(template
+        .replace("{{target_language}}", target.prompt_name)
+        .replace("{{native_language}}", native)
+        .trim()
+        .to_string())
+}
+
 /// Things the tutor can open a conversation with. Everyday and concrete, so
 /// they work at every level and in every language.
 const OPENING_TOPICS: &[&str] = &[
@@ -326,6 +353,24 @@ mod tests {
         assert!(p.contains("Their native language is Portuguese."));
         assert!(p.contains("level is A2"));
         assert!(p.contains("simple everyday vocabulary"));
+    }
+
+    #[test]
+    fn translation_prompts_name_both_languages() {
+        let p = profile_in("de", "pt", "B1");
+        for prompt in [translate_message_prompt(&p), translate_word_prompt(&p)] {
+            let prompt = prompt.unwrap();
+            assert!(!prompt.contains("{{"), "unfilled placeholder in:\n{prompt}");
+            assert!(prompt.contains("German") && prompt.contains("Portuguese"));
+        }
+    }
+
+    #[test]
+    fn translation_needs_another_native_language() {
+        for (target, native) in [("en", "und"), ("en", "en"), ("pt-BR", "pt")] {
+            let err = translate_message_prompt(&profile_in(target, native, "B1")).unwrap_err();
+            assert_eq!(err.kind(), "invalid", "{native} -> {target}");
+        }
     }
 
     #[test]

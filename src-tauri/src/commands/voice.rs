@@ -188,8 +188,8 @@ pub async fn stop_recording(
     session_id: String,
     on_event: Channel<TurnEvent>,
 ) -> AppResult<Option<Message>> {
-    // The reply gets the local model first (see `AnalysisWorker::interrupt`).
-    state.analysis.interrupt();
+    // The reply gets the local model first (see `AnalysisWorker::begin_turn`).
+    state.analysis.begin_turn();
     let recording = state
         .recording
         .lock()

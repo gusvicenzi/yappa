@@ -44,7 +44,7 @@ src-tauri/
     tts/       mod.rs ollama.rs stub.rs
     audio/     mod.rs capture.rs devices.rs playback.rs resample.rs stretch.rs
                voice_io.rs (macOS echo-cancelled mic + speaker, M7) echo.rs (test harness)
-    tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs replay.rs
+    tutor/     mod.rs orchestrator.rs prompt.rs sentences.rs analysis.rs language.rs replay.rs translate.rs
     vad/       mod.rs (SpeechModel trait, VadMachine, Detector) silero.rs stub.rs
     models/    mod.rs registry.rs download.rs
     db/        mod.rs profiles.rs sessions.rs messages.rs analysis.rs progress.rs
@@ -214,7 +214,7 @@ UI: release  ──invoke(stop_recording, channel)──►
      next tutor reply until its 120 s read timeout. Three guards stop that: every
      request caps output with num_predict (tutor 400, summary 600, analysis 2048),
      each analysis attempt has a 90 s deadline (not retried), and a new turn calls
-     AnalysisWorker::interrupt(), which drops the in-flight batch (still pending, so
+     AnalysisWorker::begin_turn(), which drops the in-flight batch (still pending, so
      it is redone after the turn).
 UI: Stop button ──invoke(stop_playback)──► clears the Sink, cancels the TTS worker (CancellationToken)
 ```
@@ -243,6 +243,11 @@ Typed text has no confidence data, so it is unaffected.
 **Pattern status (M4.5, `tutor/patterns.rs`).** A pattern's status is computed from its *clean turns*: analyzed learner messages after its `last_seen` that have at least `minWords` words. With the defaults, 8 clean turns makes it `improving` and 25 makes it `mastered`. A new occurrence resets it to `active`. The thresholds live in the `patterns` settings section (`PatternRule`), which has no UI yet. Statuses are recomputed inside `save`'s transaction. `first_seen`/`last_seen` use the message's own `created_at`, not the analysis time.
 
 **Progress page (M4.7, `db/progress.rs`).** `get_progress_summary` returns totals, the top 10 patterns, the top 15 topics, the 40 newest words, and the last 30 days of sessions, all for the `target_lang` the UI passes (the active language). Sessions are returned as raw points, and the UI groups them by *local* day, because SQL only knows UTC.
+
+**Translations (M12, `tutor/translate.rs`, `prompts/translate_message_v1.md` and `translate_word_v1.md`).** A tutor message, or one clicked word of it, is translated into the learner's native language by the session's own model: `chat_json` with a one-field schema, temperature 0, a 600- or 60-token cap and a 30 s deadline. The word is marked `[[like this]]` in the full message, so the model picks the meaning that fits.
+- **Priority:** turn > translation > analysis. `AnalysisWorker::run_first` pauses the analysis and restarts it afterwards. `begin_turn()` drops a translation in progress, and the command then resolves with `null`.
+- **Storage:** none. `src/lib/translations.ts` caches translations in memory until the app quits.
+- **Quality:** `cargo test live_translate -- --ignored` on 2026-12-07 passed on both models. With the model loaded, a message took about 1–2 s and a word 0.3–0.8 s. Known gaps: both models translate one word of an idiom literally ("arm" in "an arm and a leg"); for the whole message, gemma4:12b-mlx gives the idiom's meaning and ornith:9b stays literal. ornith:9b also confuses the verb and noun "can" in one message. Asking the model to name the whole expression first didn't help and was up to twice as slow.
 
 **Session summary (M4.8, `tutor/summary.rs`, `prompts/session_summary_v1.md`).** `end_session` only marks the session ended and nudges the background worker, so it never waits on the LLM. After processing pending analyses, the worker summarizes sessions that meet all of these conditions:
 - the session ended in the last 7 days and has no summary;
@@ -357,6 +362,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | `stop_playback` | interrupt TTS | – |
 | `list_input_devices` / `release_mic` | Settings mic picker (`InputDevice`, with `bluetooth`); release the hands-free Bluetooth mic hold | – |
 | `replay_message(message_id, slow)` | re-speak a tutor message (stops anything playing). Tutor audio isn't stored, so it is re-synthesized. `slow` = 0.75×: the engine's own speed when `capabilities().speed`, otherwise a pitch-preserving WSOLA time-stretch of each clip (`audio/stretch.rs`, hand-written, no GPL). Logic in `tutor/replay.rs` | event `tts://state` |
+| `translate_message(message_id)` / `translate_word(message_id, start, end)` → `string \| null` | a tutor message, or the word at those JS string offsets, in the native language; `null` when a turn took the model (M12) | – |
 | `list_models` / `get_models_overview` / `download_model(id)` / `delete_model(id)` | model manager (overview: install dates + disk usage, M5.5) | event `models://progress` |
 | `get_session_corrections(session_id)` / `get_progress_summary(target_lang)` | M4 | – |
 | `run_hardware_check` | hardware, recommended preset, suggested tutor model per preset (M5.4) | – |

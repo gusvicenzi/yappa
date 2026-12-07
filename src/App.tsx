@@ -240,6 +240,9 @@ function App() {
             sessionId={active.id}
             model={activeModel}
             languageName={languageView(supported, active.targetLang).name}
+            targetLang={active.targetLang}
+            nativeLang={profile?.nativeLang ?? "und"}
+            onOpenSettings={() => setSettingsOpen(true)}
             onTurnDone={refreshSessions}
             onTurnFailed={() => void llm.recheck()}
             onBusyChange={setBusy}
