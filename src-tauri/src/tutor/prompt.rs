@@ -136,7 +136,22 @@ pub fn analysis_system_prompt(
         }
     }
 
+    // How to write topics and lemmas. Lowercase, except in a language that
+    // capitalizes its nouns, where "haus" would be a spelling mistake.
+    let (topic_case, topic_case_note, lemma_case) = if target.capitalized_nouns {
+        (
+            "",
+            ", with nouns capitalized",
+            "with nouns capitalized and all other words lowercase",
+        )
+    } else {
+        ("lowercase ", "", "lowercase")
+    };
+
     let prompt = ANALYSIS_V1
+        .replace("{{topic_case}}", topic_case)
+        .replace("{{topic_case_note}}", topic_case_note)
+        .replace("{{lemma_case}}", lemma_case)
         .replace("{{target_language}}", target.prompt_name)
         .replace(
             "{{native_language_line}}",
@@ -646,6 +661,7 @@ mod tests {
         let analysis = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
         assert!(analysis.contains("expert German teacher"));
         assert!(analysis.contains("- preposition_case:"));
+        assert!(analysis.contains("same word, with nouns capitalized"));
         assert!(analysis.contains("mit meine Freunde"), "has the example");
         assert_eq!(analysis, include_str!("snapshots/analysis_de_b1.txt"));
 

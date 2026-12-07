@@ -29,7 +29,7 @@ use crate::error::AppResult;
 use crate::llm::LlmProvider;
 use crate::settings;
 use crate::tutor::prompt::ANALYSIS_PROMPT_VERSION;
-use crate::tutor::{analysis, summary};
+use crate::tutor::{analysis, language, summary};
 
 /// Payload of the global `analysis://ready` event.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -111,7 +111,8 @@ pub async fn analyze_message(
         &learner,
         settings.analysis.explanation_language,
     )?;
-    let result = analysis::analyze(llm, req, &learner).await?;
+    let lang = language::require(&input.target_lang)?;
+    let result = analysis::analyze(llm, req, &learner, &lang).await?;
     repo::save(db, message_id, &result, &settings.patterns).await?;
     tracing::debug!(
         message_id,
