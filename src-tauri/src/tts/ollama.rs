@@ -1,7 +1,7 @@
 //! Text-to-speech through Ollama's OpenAI-compatible speech endpoint
 //! (`POST /v1/audio/speech`), served by the Phonon models: the configured
 //! model (`phonon`, English, Apache-2.0) for English, and the pack's
-//! `phonon_model` (`phonon:es`, `phonon:pt`, CC BY-NC 4.0) for the others.
+//! `phonon_model` (`phonon:es`, `phonon:pt`, `phonon:de`, CC BY-NC 4.0) for the others.
 //!
 //! Docs: https://docs.ollama.com/capabilities/speech
 //! - `response_format: "pcm"` returns raw 16-bit little-endian mono at 24 kHz.
@@ -133,7 +133,7 @@ impl TtsEngine for OllamaTts {
     /// English plus every pack with a `phonon_model` (a test keeps the two
     /// in sync).
     fn languages(&self) -> &'static [&'static str] {
-        &["en", "es", "pt-BR"]
+        &["en", "es", "pt-BR", "de"]
     }
 
     fn accent_note(&self, lang: &str) -> Option<&'static str> {
@@ -287,6 +287,7 @@ mod tests {
         assert_eq!(engine.model_for("en"), "phonon");
         assert_eq!(engine.model_for("es"), "phonon:es");
         assert_eq!(engine.model_for("pt-BR"), "phonon:pt");
+        assert_eq!(engine.model_for("de"), "phonon:de");
         assert_eq!(
             engine.accent_note("pt-BR"),
             Some("European Portuguese accent")
@@ -335,9 +336,9 @@ mod tests {
         assert!(peak > 0.01, "not silent");
     }
 
-    /// Speaks Spanish and Portuguese with their Phonon tags and transcribes
+    /// Speaks Spanish, Portuguese and German with their Phonon tags and transcribes
     /// the audio back with Whisper, to check the voices are understandable.
-    /// Needs `ollama pull phonon:es phonon:pt` and a multilingual model:
+    /// Needs `phonon:es`, `phonon:pt` and `phonon:de` pulled in Ollama and a multilingual model:
     /// `YAPPA_WHISPER_MODEL=/path/ggml-large-v3-turbo-q5_0.bin cargo test live_phonon_round_trip -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
@@ -358,6 +359,11 @@ mod tests {
                 "pt-BR",
                 "pt",
                 "Oi, tudo bem? O que você fez no fim de semana com a sua família?",
+            ),
+            (
+                "de",
+                "de",
+                "Hallo, wie geht's? Am 3. Oktober fahre ich mit meinen Freunden nach München.",
             ),
         ];
         for (lang, whisper_lang, text) in samples {

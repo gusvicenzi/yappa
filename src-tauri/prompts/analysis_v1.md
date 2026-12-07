@@ -21,11 +21,11 @@ corrections: real mistakes in the learner's message.
 Known pattern keys:
 {{known_patterns}}
 
-topics: 1 to 3 things the message is about, as short lowercase noun phrases of 1 to 3 words, each with a category.
+topics: 1 to 3 things the message is about, as short {{topic_case}}noun phrases of 1 to 3 words{{topic_case_note}}, each with a category.
 
 vocabulary: content words the learner used (nouns, main verbs, adjectives, adverbs, and phrasal verbs). Skip function words (pronouns, articles, auxiliary verbs, conjunctions, prepositions), very basic words, and names.
 - word: exactly as the learner said it.
-- lemma: the dictionary form of that same word, lowercase (the infinitive of a verb, the singular of a noun).
+- lemma: the dictionary form of that same word, {{lemma_case}} (the infinitive of a verb, the singular of a noun).
 - misused: true only if this word was the problem in one of your corrections.
 Only list words that appear in the learner's message.
 

@@ -5,7 +5,8 @@
 //! brackets) followed by whitespace, or at a line break. To avoid cutting
 //! "Mr. Smith" or "e.g. this", a `.` only counts once we've seen the next
 //! word: it must not start with a lowercase letter, and the word before the
-//! dot must not be a known abbreviation or a single-letter initial.
+//! dot must not be a known abbreviation, a single-letter initial or (in
+//! languages that write them with a dot) an ordinal like "3. Oktober".
 
 use crate::tutor::language::LanguagePack;
 
@@ -15,11 +16,14 @@ const MAX_CHARS: usize = 220;
 /// When force-splitting, prefer a break point after at least this many chars.
 const MIN_SPLIT_AT: usize = 60;
 
-const CLOSERS: &[char] = &['"', '\'', ')', ']', '”', '’', '»'];
+/// `“` opens a quote in English but closes one in German („so“). An opening
+/// one follows a space, so it is never taken for a closer.
+const CLOSERS: &[char] = &['"', '\'', ')', ']', '”', '“', '’', '»'];
 
 pub struct SentenceSplitter {
     buf: String,
     abbreviations: &'static [&'static str],
+    ordinal_dot: bool,
 }
 
 impl SentenceSplitter {
@@ -27,6 +31,7 @@ impl SentenceSplitter {
         Self {
             buf: String::new(),
             abbreviations: lang.abbreviations,
+            ordinal_dot: lang.ordinal_dot,
         }
     }
 
@@ -100,7 +105,7 @@ impl SentenceSplitter {
             }
             let next = chars[k].1;
             let is_period = c == '.' && j == i + 1;
-            if is_period && (next.is_lowercase() || self.is_abbreviation(&s[..pos])) {
+            if is_period && (next.is_lowercase() || self.dot_belongs_to_word(&s[..pos])) {
                 i = k;
                 continue;
             }
@@ -115,14 +120,22 @@ impl SentenceSplitter {
         None
     }
 
-    /// Is the word right before a `.` an abbreviation or initial?
-    fn is_abbreviation(&self, before_dot: &str) -> bool {
+    /// Is the word right before a `.` an abbreviation, initial or ordinal?
+    fn dot_belongs_to_word(&self, before_dot: &str) -> bool {
         let word = before_dot
-            .rsplit(|c: char| c.is_whitespace() || c == '(' || c == '"')
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '(' | '"' | '„' | '“'))
             .next()
             .unwrap_or("");
         if word.chars().count() == 1 && word.chars().all(char::is_uppercase) {
             return true; // initial: "J. K. Rowling"
+        }
+        // "am 3. Oktober". This also joins "Ich bin 25. Und du?", which only
+        // means the two sentences are spoken as one clip. Years still split.
+        if self.ordinal_dot
+            && matches!(word.len(), 1 | 2)
+            && word.chars().all(|c| c.is_ascii_digit())
+        {
+            return true;
         }
         let lower = word.to_lowercase();
         self.abbreviations.iter().any(|a| *a == lower)
@@ -149,7 +162,7 @@ fn force_split_point(s: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::{ENGLISH, ITALIAN, PORTUGUESE_BR, SPANISH};
+    use crate::tutor::language::{ENGLISH, GERMAN, ITALIAN, PORTUGUESE_BR, SPANISH};
 
     /// Feed `text` in `chunk`-char pieces and collect all sentences.
     fn split(text: &str, chunk: usize) -> Vec<String> {
@@ -351,6 +364,67 @@ mod tests {
                 "Costa 2,50 euro, p.es. un caffè.",
                 "Va bene?",
             ],
+        );
+    }
+
+    fn assert_split_de(text: &str, expected: &[&str]) {
+        for n in [1, 2, 3, 5, 8, 1000] {
+            assert_eq!(
+                split_in(&GERMAN, text, n),
+                expected,
+                "chunk {n} of {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn german_ordinals_dont_end_a_sentence() {
+        assert_split_de(
+            "Am 3. Oktober ist Feiertag. Im 19. Jahrhundert war das anders. Was machst du?",
+            &[
+                "Am 3. Oktober ist Feiertag.",
+                "Im 19. Jahrhundert war das anders.",
+                "Was machst du?",
+            ],
+        );
+        // A year ends a sentence; a short number at the end just joins two.
+        assert_split_de("Das war 1990. Und heute?", &["Das war 1990.", "Und heute?"]);
+        assert_split_de("Ich bin 25. Und du?", &["Ich bin 25. Und du?"]);
+        // Other languages don't write ordinals this way.
+        assert_split("I am 25. And you?", &["I am 25.", "And you?"]);
+    }
+
+    #[test]
+    fn german_abbreviations_and_decimal_commas() {
+        assert_split_de(
+            "Ich mag Obst, z. B. Äpfel, z.B. Birnen. Hr. Müller und Fr. Dr. Weiß zahlen 2,50 Euro. Teuer, oder?",
+            &[
+                "Ich mag Obst, z. B. Äpfel, z.B. Birnen.",
+                "Hr. Müller und Fr. Dr. Weiß zahlen 2,50 Euro.",
+                "Teuer, oder?",
+            ],
+        );
+        assert_split_de(
+            "Morgen, d. h. Montag, sehe ich u. a. Berlin. Schön!",
+            &["Morgen, d. h. Montag, sehe ich u. a. Berlin.", "Schön!"],
+        );
+    }
+
+    #[test]
+    fn german_quotes() {
+        assert_split_de(
+            "Sie sagte: „Komm mit!“ Dann gingen wir. „Dr. Schiwago“ ist toll. Kennst du „Dark“?",
+            &[
+                "Sie sagte: „Komm mit!“",
+                "Dann gingen wir.",
+                "„Dr. Schiwago“ ist toll.",
+                "Kennst du „Dark“?",
+            ],
+        );
+        // English “ still opens the next sentence.
+        assert_split(
+            "He left. “Wait!” I said.",
+            &["He left.", "“Wait!”", "I said."],
         );
     }
 

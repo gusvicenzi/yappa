@@ -287,7 +287,7 @@ impl TtsEngine for GoogleTts {
 
     /// Every supported pack (a test keeps the two in sync).
     fn languages(&self) -> &'static [&'static str] {
-        &["en", "es", "pt-BR", "it"]
+        &["en", "es", "pt-BR", "it", "de"]
     }
 
     async fn voices(&self, lang: &str) -> AppResult<Vec<Voice>> {
@@ -343,7 +343,7 @@ impl TtsEngine for GoogleTts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tutor::language::{ENGLISH, ITALIAN, PORTUGUESE_BR, SPANISH};
+    use crate::tutor::language::{ENGLISH, GERMAN, ITALIAN, PORTUGUESE_BR, SPANISH};
 
     fn list(names: &[&str]) -> VoiceList {
         VoiceList {
@@ -497,6 +497,10 @@ mod tests {
             (
                 ITALIAN,
                 "Ciao, come stai? Che cosa hai fatto nel fine settimana?",
+            ),
+            (
+                GERMAN,
+                "Hallo, wie geht's? Was hast du am Wochenende gemacht?",
             ),
         ] {
             let t = std::time::Instant::now();

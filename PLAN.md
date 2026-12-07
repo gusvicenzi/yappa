@@ -172,6 +172,19 @@ Goal: anyone can download a macOS or Windows build from GitHub Releases.
 
 **Try it:** push `v0.1.0`; a draft release appears with a `.dmg` and a `-setup.exe` that install and hold a conversation.
 
+## M11 — German
+
+Goal: German (`de`) as a fifth practice language: standard German from Germany, du with the learner. Mostly data, plus two fixes for things only German does: dots after ordinals ("am 3. Oktober") and capitalized nouns.
+
+- [x] **M11.1** German pack (`de`): abbreviations, `tutor_notes`, patterns (`verb_second`, `subordinate_word_order`, `preposition_case`, `accusative_dative`, `gender_agreement`, `adjective_endings`, `auxiliary_haben_sein`, `past_participle`, `separable_verbs`, `plural_forms`, `negation`, `reflexive_verbs`, `subjunctive`), an example, `de-DE` voices, the flag and prompt snapshots.
+- [x] **M11.2** Sentence splitter: a new pack field `ordinal_dot` (a dot after a 1–2 digit number doesn't end a sentence), spaced abbreviations ("z. B."), and „…“ quotes.
+- [x] **M11.3** New pack field `capitalized_nouns`: vocabulary lemmas and topics keep their case ("Haus", not "haus"). Other languages' prompts stay byte-identical.
+- [x] **M11.4** Quality pass: `live_de_analysis` on gemma4:12b-mlx and ornith:9b; tune the pack and record the gaps.
+- [x] **M11.5** 🙋 Voices: a Whisper round trip for the system voice and for `phonon:de` (CC BY-NC 4.0, opt-in only). Offer `phonon:de` only if it is clear. Both came back word for word (Anna 0.99, `phonon:de` 0.95).
+- [x] **M11.6** Docs: README language table, ARCHITECTURE "Languages", the "How to add a language" checklist and the licensing watch-list.
+
+**Try it:** add German (B1) and say "Morgen ich fahre mit den Bus nach Berlin". You get a short German reply in a German voice, corrections for word order and case, and "Bus" with a capital B on the Progress page.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.

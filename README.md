@@ -31,6 +31,7 @@ Sample data: a Brazilian learner practicing English, Spanish and Italian.
 | 🇪🇸 Spanish | `es` | macOS voice (Paulina, Mónica…), or Phonon (`ollama pull phonon:es`, non-commercial license) | multilingual Whisper (small or larger) | Neutral Latin American Spanish (tú, ustedes) |
 | 🇧🇷 Portuguese (Brazil) | `pt-BR` | macOS voice (Luciana…), or Phonon with a European Portuguese accent (`ollama pull phonon:pt`, non-commercial license) | multilingual Whisper (small or larger) | você, a gente; European Portuguese isn't offered yet |
 | 🇮🇹 Italian | `it` | macOS voice (Alice…) | multilingual Whisper (small or larger) | Works best with a 12B+ tutor model (e.g. gemma4:12b) |
+| 🇩🇪 German | `de` | macOS voice (Anna…), or Phonon (`ollama pull phonon:de`, non-commercial license) | multilingual Whisper (small or larger) | Standard German with du. Works best with a 12B+ tutor model (e.g. gemma4:12b) |
 
 Each language has its own conversations, level and progress. Pick them in the first-run wizard, or with **+ Add a language** in the sidebar.
 

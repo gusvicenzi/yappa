@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::db::profiles::Profile;
 use crate::error::{AppError, AppResult};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
+use crate::tutor::language::LanguagePack;
 use crate::tutor::prompt::{self, ExplanationLanguage};
 
 pub const MAX_CORRECTIONS: usize = 8;
@@ -136,7 +137,8 @@ pub struct VocabItem {
     /// The word as the learner said it ("went"); must appear in the message.
     #[serde(default)]
     pub word: String,
-    /// Dictionary form, lowercase ("go", not "went").
+    /// Dictionary form, lowercase ("go", not "went"), except that nouns keep
+    /// their capital where the language writes one (German "Haus").
     pub lemma: String,
     /// True when the learner used this word wrongly in the message.
     pub misused: bool,
@@ -335,16 +337,26 @@ impl LearnerText {
 ///
 /// Hard errors (the caller retries): shape/enum mismatch, empty fields,
 /// severity out of range, unusable pattern key. Soft fixes (silently
-/// applied): trimming, length caps, lowercase lemmas, de-duplication,
+/// applied): trimming, length caps, lowercase lemmas and topics (unless
+/// `lang.capitalized_nouns`), de-duplication,
 /// dropping vocabulary whose `word` the learner never said, and
 /// dropping corrections that change nothing or quote words the learner never
 /// said (a hallucinated quote can't be shown against the message).
-pub fn parse(value: Value, learner: &LearnerText) -> Result<Analysis, String> {
+pub fn parse(value: Value, learner: &LearnerText, lang: &LanguagePack) -> Result<Analysis, String> {
     let raw: Analysis = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    validate(raw, learner)
+    validate(raw, learner, lang)
 }
 
-fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
+fn validate(raw: Analysis, learner: &LearnerText, lang: &LanguagePack) -> Result<Analysis, String> {
+    let name_of = |text: &str| {
+        let text = strip_json_debris(text);
+        if lang.capitalized_nouns {
+            // "essen" and "Essen" are different words, so the case stays.
+            truncate(text, MAX_NAME_CHARS)
+        } else {
+            truncate(&text.to_lowercase(), MAX_NAME_CHARS)
+        }
+    };
     let mut corrections: Vec<Correction> = Vec::new();
     for (i, c) in raw.corrections.into_iter().enumerate() {
         let original = strip_json_debris(&c.original);
@@ -401,7 +413,7 @@ fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
 
     let mut topics: Vec<Topic> = Vec::new();
     for t in raw.topics {
-        let name = truncate(&strip_json_debris(&t.name).to_lowercase(), MAX_NAME_CHARS);
+        let name = name_of(&t.name);
         if !name.is_empty()
             && !learner.leans_on_misheard(&name)
             && !topics.iter().any(|k| k.name == name)
@@ -416,7 +428,7 @@ fn validate(raw: Analysis, learner: &LearnerText) -> Result<Analysis, String> {
 
     let mut vocabulary: Vec<VocabItem> = Vec::new();
     for v in raw.vocabulary {
-        let lemma = truncate(&strip_json_debris(&v.lemma).to_lowercase(), MAX_NAME_CHARS);
+        let lemma = name_of(&v.lemma);
         // Whole words only ("go" doesn't match "going"), never a possibly
         // misheard one.
         if lemma.is_empty() || !learner.said_clearly(&v.word) {
@@ -494,6 +506,7 @@ pub async fn analyze(
     llm: &dyn LlmProvider,
     mut req: ChatRequest,
     learner: &LearnerText,
+    lang: &LanguagePack,
 ) -> AppResult<Analysis> {
     let schema = schema();
     let mut last_error = String::new();
@@ -515,7 +528,7 @@ pub async fn analyze(
         match reply {
             Ok(value) => {
                 let reply = value.to_string();
-                match parse(value, learner) {
+                match parse(value, learner, lang) {
                     Ok(analysis) => return Ok(analysis),
                     Err(e) => {
                         tracing::warn!(attempt, error = %e, "invalid analysis output");
@@ -570,9 +583,9 @@ fn normalize_key(key: &str) -> String {
 }
 
 /// Punctuation that can lead or trail a word: ASCII plus Spanish inverted
-/// marks and guillemets (`¿Dónde`, `«casa»`).
+/// marks, guillemets and curly quotes (`¿Dónde`, `«casa»`, `„Haus“`).
 fn is_edge_punctuation(c: char) -> bool {
-    c.is_ascii_punctuation() || matches!(c, '¿' | '¡' | '«' | '»')
+    c.is_ascii_punctuation() || matches!(c, '¿' | '¡' | '«' | '»' | '„' | '“' | '”')
 }
 
 /// Lowercase, keep letters/digits/apostrophes, collapse the rest to single
@@ -622,6 +635,12 @@ mod tests {
 
     use super::*;
     use crate::llm::{ChatStream, ModelInfo};
+    use crate::tutor::language::{self, ENGLISH, GERMAN};
+
+    /// Most tests are in English.
+    fn parse(value: Value, learner: &LearnerText) -> Result<Analysis, String> {
+        super::parse(value, learner, &ENGLISH)
+    }
 
     const SAID: &str = "Yesterday she don't like the movie, so I am agree with her.";
 
@@ -872,6 +891,32 @@ mod tests {
     }
 
     #[test]
+    fn german_nouns_keep_their_capital() {
+        let learner = LearnerText::typed("Wir essen im Haus, das Essen ist gut.");
+        let v = json!({
+            "topics": [{ "name": "Essen zu Hause", "category": "food_and_drink" }],
+            "vocabulary": [
+                { "word": "essen", "lemma": "essen", "misused": false },
+                { "word": "Haus", "lemma": "Haus", "misused": false },
+                { "word": "Essen", "lemma": "Essen", "misused": false }
+            ]
+        });
+        let names = |lang| {
+            let a = super::parse(v.clone(), &learner, lang).unwrap();
+            let lemmas: Vec<String> = a.vocabulary.into_iter().map(|v| v.lemma).collect();
+            (a.topics[0].name.clone(), lemmas.join(" "))
+        };
+        assert_eq!(
+            names(&GERMAN),
+            ("Essen zu Hause".into(), "essen Haus Essen".into())
+        );
+        assert_eq!(
+            names(&ENGLISH),
+            ("essen zu hause".into(), "essen haus".into())
+        );
+    }
+
+    #[test]
     fn merges_duplicate_lemmas() {
         let v = json!({ "vocabulary": [
             { "word": "agree", "lemma": "agree", "misused": false },
@@ -1013,7 +1058,7 @@ mod tests {
             Ok(output(vec![bad])),
             Ok(output(vec![correction("she don't", "she didn't", "k")])),
         ]);
-        let a = analyze(&llm, request(), &said()).await.unwrap();
+        let a = analyze(&llm, request(), &said(), &ENGLISH).await.unwrap();
         assert_eq!(a.corrections.len(), 1);
 
         let reqs = llm.requests.lock().unwrap();
@@ -1046,7 +1091,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_hung_model_is_given_up_on_after_the_deadline() {
         let started = tokio::time::Instant::now();
-        let err = analyze(&HangingLlm, request(), &said()).await.unwrap_err();
+        let err = analyze(&HangingLlm, request(), &said(), &ENGLISH)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), "engine");
         assert!(err.to_string().contains("longer than"), "{err}");
         assert_eq!(started.elapsed(), ANALYSIS_DEADLINE, "not retried");
@@ -1069,7 +1116,9 @@ mod tests {
     #[tokio::test]
     async fn gives_up_after_two_invalid_outputs() {
         let llm = ScriptedLlm::new(vec![Err(not_json()), Err(not_json())]);
-        let err = analyze(&llm, request(), &said()).await.unwrap_err();
+        let err = analyze(&llm, request(), &said(), &ENGLISH)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), "engine");
         assert!(err.to_string().contains("twice"), "{err}");
     }
@@ -1080,7 +1129,7 @@ mod tests {
             engine: "ollama".into(),
             message: "not running".into(),
         })]);
-        assert!(analyze(&llm, request(), &said()).await.is_err());
+        assert!(analyze(&llm, request(), &said(), &ENGLISH).await.is_err());
         assert_eq!(llm.requests.lock().unwrap().len(), 1);
     }
 
@@ -1130,7 +1179,9 @@ mod tests {
                 ExplanationLanguage::Auto,
             )
             .unwrap();
-            let a = analyze(&p, req, &LearnerText::typed(text)).await.unwrap();
+            let a = analyze(&p, req, &LearnerText::typed(text), &ENGLISH)
+                .await
+                .unwrap();
             println!("\n=== {text}\n{a:#?}");
             if expect {
                 assert!(!a.corrections.is_empty(), "missed mistakes in: {text}");
@@ -1189,6 +1240,7 @@ mod tests {
             native_lang: "en".into(),
             ..profile("B1")
         };
+        let pack = language::require(target).unwrap();
         let mut failures = Vec::new();
         for &(tutor, text, expected) in samples {
             let learner = LearnerText::typed(text);
@@ -1201,8 +1253,11 @@ mod tests {
                 ExplanationLanguage::Auto,
             )
             .unwrap();
-            let a = analyze(&p, req, &learner).await.unwrap();
+            let a = analyze(&p, req, &learner, &pack).await.unwrap();
             println!("\n=== {text}");
+            let lemmas: Vec<&str> = a.vocabulary.iter().map(|v| v.lemma.as_str()).collect();
+            let topics: Vec<&str> = a.topics.iter().map(|t| t.name.as_str()).collect();
+            println!("  words {lemmas:?}, topics {topics:?}");
             for c in &a.corrections {
                 println!(
                     "  [{}] \"{}\" → \"{}\" ({})",
@@ -1390,6 +1445,59 @@ mod tests {
                 (
                     "Come stai oggi?",
                     "Oggi sono un po' stanco perché ieri ho lavorato fino a tardi.",
+                    &[],
+                ),
+            ],
+        )
+        .await;
+    }
+
+    /// German quality check (M11.4), like `live_es_analysis`.
+    /// `YAPPA_TEST_MODEL=gemma4:12b-mlx cargo test live_de -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_de_analysis() {
+        check_live_samples(
+            "de",
+            &[
+                (
+                    "Was machst du morgen?",
+                    "Morgen ich fahre nach Berlin.",
+                    &[&["verb_second", "word_order"]],
+                ),
+                (
+                    "Wie kommst du zur Arbeit?",
+                    "Ich fahre jeden Tag mit den Bus zur Arbeit.",
+                    &[&["preposition_case"]],
+                ),
+                (
+                    "Warum ist Thomas heute nicht da?",
+                    "Ich glaube, dass er ist krank.",
+                    &[&["subordinate_word_order", "word_order"]],
+                ),
+                (
+                    "Was hast du gestern Abend gemacht?",
+                    "Gestern Abend habe ich ins Kino gegangen.",
+                    &[&["auxiliary_haben_sein"]],
+                ),
+                (
+                    "Wo wohnst du?",
+                    "Ich wohne in Hamburg. Die Haus ist klein, aber schön.",
+                    &[&["gender_agreement"]],
+                ),
+                (
+                    "Wie war dein Wochenende?",
+                    "Am Samstag bin ich mit meiner Schwester an den See gefahren und wir haben dort gegrillt.",
+                    &[],
+                ),
+                (
+                    "Was machst du gern in deiner Freizeit?",
+                    "In meiner Freizeit lese ich gern, vor allem Krimis.",
+                    &[],
+                ),
+                (
+                    "Wie geht es dir heute?",
+                    "Heute bin ich ein bisschen müde, weil ich gestern lange gearbeitet habe.",
                     &[],
                 ),
             ],

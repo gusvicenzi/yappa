@@ -25,6 +25,7 @@ const LANGUAGES: SupportedLanguage[] = [
   { code: "es", name: "Spanish", nativeName: "Español", flag: "es" },
   { code: "pt-BR", name: "Portuguese", nativeName: "Português", flag: "br" },
   { code: "it", name: "Italian", nativeName: "Italiano", flag: "it" },
+  { code: "de", name: "German", nativeName: "Deutsch", flag: "de" },
 ];
 
 let settings: Settings = {
@@ -496,8 +497,8 @@ const MODELS: ModelStatus[] = [
     id: "whisper-small",
     kind: "stt",
     name: "Whisper small (multilingual)",
-    description: "Good for Spanish, Portuguese and Italian.",
-    languages: ["en", "es", "pt-BR", "it"],
+    description: "Good for Spanish, Portuguese, Italian and German.",
+    languages: ["en", "es", "pt-BR", "it", "de"],
     fileName: "ggml-small.bin",
     sizeBytes: 487_601_967,
     sha256: "",
@@ -510,7 +511,7 @@ const MODELS: ModelStatus[] = [
     kind: "stt",
     name: "Whisper large v3 turbo",
     description: "Best accuracy; needs about 3 GB of memory.",
-    languages: ["en", "es", "pt-BR", "it"],
+    languages: ["en", "es", "pt-BR", "it", "de"],
     fileName: "ggml-large-v3-turbo.bin",
     sizeBytes: 1_624_555_275,
     sha256: "",
@@ -589,6 +590,7 @@ function ttsInfo(lang: string): TtsInfo {
     es: ["Paulina", "Mónica"],
     it: ["Alice", "Federica"],
     "pt-BR": ["Luciana"],
+    de: ["Anna"],
   };
   return {
     engine: settings.tts.engineByLang[lang] ?? (lang === "en" ? "ollama" : "macos"),
