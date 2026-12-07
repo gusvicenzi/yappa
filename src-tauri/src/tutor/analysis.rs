@@ -1451,4 +1451,57 @@ mod tests {
         )
         .await;
     }
+
+    /// German quality check (M11.4), like `live_es_analysis`.
+    /// `YAPPA_TEST_MODEL=gemma4:12b-mlx cargo test live_de -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_de_analysis() {
+        check_live_samples(
+            "de",
+            &[
+                (
+                    "Was machst du morgen?",
+                    "Morgen ich fahre nach Berlin.",
+                    &[&["verb_second", "word_order"]],
+                ),
+                (
+                    "Wie kommst du zur Arbeit?",
+                    "Ich fahre jeden Tag mit den Bus zur Arbeit.",
+                    &[&["preposition_case"]],
+                ),
+                (
+                    "Warum ist Thomas heute nicht da?",
+                    "Ich glaube, dass er ist krank.",
+                    &[&["subordinate_word_order", "word_order"]],
+                ),
+                (
+                    "Was hast du gestern Abend gemacht?",
+                    "Gestern Abend habe ich ins Kino gegangen.",
+                    &[&["auxiliary_haben_sein"]],
+                ),
+                (
+                    "Wo wohnst du?",
+                    "Ich wohne in Hamburg. Die Haus ist klein, aber schön.",
+                    &[&["gender_agreement"]],
+                ),
+                (
+                    "Wie war dein Wochenende?",
+                    "Am Samstag bin ich mit meiner Schwester an den See gefahren und wir haben dort gegrillt.",
+                    &[],
+                ),
+                (
+                    "Was machst du gern in deiner Freizeit?",
+                    "In meiner Freizeit lese ich gern, vor allem Krimis.",
+                    &[],
+                ),
+                (
+                    "Wie geht es dir heute?",
+                    "Heute bin ich ein bisschen müde, weil ich gestern lange gearbeitet habe.",
+                    &[],
+                ),
+            ],
+        )
+        .await;
+    }
 }
