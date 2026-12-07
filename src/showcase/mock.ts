@@ -601,6 +601,9 @@ function ttsInfo(lang: string): TtsInfo {
   };
 }
 
+/** Answer after a moment, like a local model. */
+const later = <T>(value: T) => new Promise<T>((done) => setTimeout(() => done(value), 700));
+
 // ---- Command router --------------------------------------------------------
 
 export function handle(cmd: string, args: Record<string, unknown>, screen: string | null): unknown {
@@ -701,6 +704,10 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
       return correctionsOf(chatById(args.sessionId) ?? CHATS[0]);
     case "get_progress_summary":
       return PROGRESS[args.targetLang as string] ?? PROGRESS.en;
+    case "translate_message":
+      return later("Que delícia! O que você mais gostou de fazer por lá?");
+    case "translate_word":
+      return later("fim de semana");
     case "get_tts_info":
       return ttsInfo(args.lang as string);
     case "list_input_devices":

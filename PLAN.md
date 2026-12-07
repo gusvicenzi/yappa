@@ -190,7 +190,7 @@ Goal: German (`de`) as a fifth practice language: standard German from Germany, 
 Goal: a learner who doesn't understand the tutor can read the message, or one word of it, in their native language. It uses the conversation's own model, and translations are kept only while the app runs.
 
 - [x] **M12.1** `tutor/translate.rs`, two prompts, and the commands `translate_message(message_id)` and `translate_word(message_id, start, end)`. A translation goes ahead of the correction analysis (`AnalysisWorker::run_first`), and a new turn drops it.
-- [ ] **M12.2** A language icon button beside each tutor bubble shows or hides the translation under the original text.
+- [x] **M12.2** A language icon button beside each tutor bubble shows or hides the translation under the original text.
 - [ ] **M12.3** Click a word in a tutor message: a small popup shows its meaning in that sentence. Clicking elsewhere closes it.
 - [ ] **M12.4** Quality pass: `live_translate` on gemma4:12b-mlx and ornith:9b, then docs.
 
