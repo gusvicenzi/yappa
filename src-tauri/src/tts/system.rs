@@ -452,4 +452,30 @@ not a voice line
             .unwrap();
         assert!(slow.duration_ms() > clip.duration_ms(), "slower is longer");
     }
+
+    /// Speaks German with the default system voice and transcribes it back:
+    /// `YAPPA_WHISPER_MODEL=/path/ggml-large-v3-turbo-q5_0.bin cargo test live_system_german -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_system_german_round_trip() {
+        use crate::audio::resample::resample_mono;
+        use crate::stt::{SttEngine, whisper::WhisperStt};
+
+        let model = std::env::var("YAPPA_WHISPER_MODEL").expect("set YAPPA_WHISPER_MODEL");
+        let stt = WhisperStt::from_path(std::path::PathBuf::from(model));
+        let tts = SystemTts::default();
+        println!("default voice: {}", tts.voices("de").await.unwrap()[0].name);
+        let opts = TtsOptions {
+            lang: "de".into(),
+            voice: None,
+            speed: 1.0,
+        };
+        let text = "Hallo, wie geht's? Am 3. Oktober fahre ich mit meinen Freunden nach München.";
+        let clip = tts.synthesize(text, &opts).await.unwrap();
+        let audio = resample_mono(&clip.samples, clip.sample_rate, 16_000).unwrap();
+        let t = stt.transcribe(audio, "de", "test").await.unwrap();
+        println!("heard ({:.2}): {}", t.avg_confidence, t.text.trim());
+        assert!(t.text.contains("München"), "{}", t.text);
+        assert!(t.avg_confidence > 0.8, "{:.2}", t.avg_confidence);
+    }
 }
