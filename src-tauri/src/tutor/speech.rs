@@ -222,6 +222,7 @@ async fn speak_worker(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::audio::playback::StubOutput;
 
     /// Collects sentences instead of speaking them.
     #[derive(Default)]
@@ -233,13 +234,28 @@ pub(crate) mod tests {
         }
     }
 
-    fn quiet_speaker() -> Speaker {
-        Speaker::new(Playback::new(Arc::new(|_| {})))
+    /// A speaker that plays into a stub, since CI machines may have no audio
+    /// device. Queued clips stay "playing" until stopped or finished by hand.
+    pub(crate) fn quiet_speaker() -> (Speaker, Arc<StubOutput>) {
+        let out = Arc::new(StubOutput::default());
+        let playback = Playback::with_output(out.clone(), Arc::new(|_| {}));
+        (Speaker::new(playback), out)
+    }
+
+    /// Wait until `cond` holds. Fails after 10 s, so slow machines still pass.
+    pub(crate) async fn eventually(what: &str, cond: impl Fn() -> bool) {
+        for _ in 0..1_000 {
+            if cond() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("timed out waiting: {what}");
     }
 
     #[tokio::test]
     async fn worker_synthesizes_in_order_and_queues_playback() {
-        let speaker = quiet_speaker();
+        let (speaker, out) = quiet_speaker();
         let errors = Arc::new(Mutex::new(Vec::new()));
         let e2 = errors.clone();
         let turn = speaker.begin_turn(
@@ -251,12 +267,11 @@ pub(crate) mod tests {
         turn.say("How are you?");
         assert!(speaker.is_speaking(), "the worker counts before any audio");
         drop(turn);
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(speaker.is_playing(), "silent clips queued");
+        eventually("both clips queued", || out.len() == 2).await;
+        assert!(speaker.is_playing());
         speaker.stop();
         assert!(!speaker.is_playing());
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        assert!(!speaker.is_speaking(), "worker finished");
+        eventually("worker finished", || !speaker.is_speaking()).await;
         assert!(errors.lock().unwrap().is_empty());
     }
 
@@ -289,7 +304,7 @@ pub(crate) mod tests {
                 Err(AppError::Invalid("no model".into()))
             }
         }
-        let speaker = quiet_speaker();
+        let (speaker, _out) = quiet_speaker();
         let errors = Arc::new(Mutex::new(Vec::new()));
         let e2 = errors.clone();
         let turn = speaker.begin_turn(
@@ -301,7 +316,7 @@ pub(crate) mod tests {
             turn.say(s);
         }
         drop(turn);
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        eventually("worker finished", || !speaker.is_speaking()).await;
         assert_eq!(errors.lock().unwrap().len(), 1);
         assert!(!speaker.is_playing());
     }

@@ -144,11 +144,11 @@ mod tests {
     async fn slow_replay_plays_through_the_speaker() {
         use std::sync::{Arc, Mutex};
 
-        use crate::audio::playback::Playback;
         use crate::tts::stub::StubTts;
-        use crate::tutor::speech::{SentenceSink, Speaker};
+        use crate::tutor::speech::SentenceSink;
+        use crate::tutor::speech::tests::{eventually, quiet_speaker};
 
-        let speaker = Speaker::new(Playback::new(Arc::new(|_| {})));
+        let (speaker, out) = quiet_speaker();
         let errors = Arc::new(Mutex::new(Vec::new()));
         let e2 = errors.clone();
         let p = plan(
@@ -164,8 +164,8 @@ mod tests {
         );
         turn.say("Where are you from?");
         drop(turn);
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(speaker.is_playing(), "stretched clip queued");
+        eventually("stretched clip queued", || out.len() == 1).await;
+        assert!(speaker.is_playing());
         speaker.stop();
         assert!(errors.lock().unwrap().is_empty());
     }
