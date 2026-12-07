@@ -4,6 +4,8 @@ Practice spoken conversation in a foreign language with a friendly AI tutor — 
 
 You talk, Yappa transcribes (Whisper), a local LLM (Ollama) replies as a tutor, and the reply is spoken back. Corrections and progress (recurring mistakes, topics, vocabulary) are tracked over time.
 
+Didn't understand the tutor? Translate a whole message into your native language with the button beside it, or click a single word.
+
 > Status: early development. See [PLAN.md](PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Screenshots

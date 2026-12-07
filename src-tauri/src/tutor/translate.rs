@@ -275,4 +275,113 @@ mod tests {
         assert_eq!(mark_word(text, 3, 3), None);
         assert_eq!(mark_word(text, 10, 99), None);
     }
+
+    /// Quality check with a local model: prints each translation and its
+    /// time, and checks the words that have only a few right answers.
+    /// `YAPPA_TEST_MODEL=ornith:9b cargo test live_translate -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_translate() {
+        use crate::llm::ollama::OllamaProvider;
+        use std::time::Instant;
+
+        // (target, native, message, [(text before the word, word, accepted)])
+        type Word = (&'static str, &'static str, &'static [&'static str]);
+        let samples: &[(&str, &str, &str, &[Word])] = &[
+            (
+                "en",
+                "pt",
+                "That must have cost an arm and a leg! Can you open the can without a tool?",
+                &[
+                    ("Can you open the ", "can", &["lata", "latinha"]),
+                    // Known gaps (printed, not checked): ornith:9b mixes up the
+                    // two "can"s, and both models translate one word of an
+                    // idiom literally.
+                    ("", "Can", &[]),
+                    ("cost an ", "arm", &[]),
+                ],
+            ),
+            (
+                "es",
+                "en",
+                "¡Qué guay! ¿Y qué tiempo hizo mientras estabas en la playa?",
+                &[
+                    ("¿Y qué ", "tiempo", &["weather"]),
+                    ("", "playa", &["beach"]),
+                ],
+            ),
+            (
+                "it",
+                "en",
+                "In bocca al lupo per l'esame! Hai già comprato i biglietti?",
+                &[
+                    ("per ", "l'esame", &["the exam", "exam"]),
+                    ("", "biglietti", &["tickets", "the tickets"]),
+                ],
+            ),
+            (
+                "pt-BR",
+                "en",
+                "Que saudade da praia! Você costuma ficar na casa de alguém?",
+                &[("", "costuma", &["usually", "tend to", "do you usually"])],
+            ),
+            (
+                "de",
+                "pt",
+                "Ich sitze gern auf der Bank im Park. Wann fährt dein Zug morgen ab?",
+                &[
+                    ("auf der ", "Bank", &["banco"]),
+                    ("", "fährt", &["parte", "sai", "viaja"]),
+                    ("morgen ", "ab", &["parte", "sai", "partir"]),
+                    ("Zug ", "morgen", &["amanhã"]),
+                ],
+            ),
+        ];
+
+        let llm = OllamaProvider::new("http://localhost:11434").unwrap();
+        let model = std::env::var("YAPPA_TEST_MODEL").unwrap_or_else(|_| "ornith:9b".into());
+        let mut failures = Vec::new();
+        for &(target, native, text, words) in samples {
+            let pool = crate::db::connect_in_memory().await.unwrap();
+            let profile = profiles::ensure_default(&pool).await.unwrap();
+            profiles::update(&pool, &profile.id, native, "B1")
+                .await
+                .unwrap();
+            let s = sessions::create(
+                &pool,
+                sessions::NewSession {
+                    profile_id: &profile.id,
+                    target_lang: target,
+                    llm_provider: "ollama",
+                    llm_model: &model,
+                },
+            )
+            .await
+            .unwrap();
+            let m = messages::append(&pool, NewMessage::text(&s.id, Role::Tutor, text))
+                .await
+                .unwrap();
+
+            let t0 = Instant::now();
+            let t = translate_message(&pool, &llm, &m.id).await.unwrap();
+            println!("\n=== {text}\n  {t} ({} ms)", t0.elapsed().as_millis());
+            if !t.ends_with('?') {
+                failures.push(format!("not a question any more: {t}"));
+            }
+            for &(before, word, accepted) in words {
+                let at = text.find(&format!("{before}{word}")).unwrap() + before.len();
+                let start = text[..at].encode_utf16().count();
+                let end = start + word.encode_utf16().count();
+                let t0 = Instant::now();
+                let t = translate_word(&pool, &llm, &m.id, start, end)
+                    .await
+                    .unwrap();
+                println!("  {word} = {t} ({} ms)", t0.elapsed().as_millis());
+                if !accepted.is_empty() && !accepted.contains(&t.to_lowercase().as_str()) {
+                    failures.push(format!("{word}: expected one of {accepted:?}, got {t}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
 }
