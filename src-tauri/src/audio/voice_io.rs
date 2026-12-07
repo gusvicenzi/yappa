@@ -207,7 +207,9 @@ impl Drop for VoiceIo {
 }
 
 fn engine_thread(shared: Arc<Shared>, rx: mpsc::Receiver<Msg>, ready: mpsc::Sender<AppResult<()>>) {
-    let unit = match platform::open(shared.clone()) {
+    // Held until this function returns; dropping it stops the unit and its
+    // callbacks.
+    let _unit = match platform::open(shared.clone()) {
         Ok(unit) => {
             let _ = ready.send(Ok(()));
             unit
@@ -223,7 +225,6 @@ fn engine_thread(shared: Arc<Shared>, rx: mpsc::Receiver<Msg>, ready: mpsc::Send
             Msg::Shutdown => break,
         }
     }
-    drop(unit); // stops the unit and its callbacks
     // Any recording still attached gets no more audio; its owner stops it.
 }
 
@@ -334,7 +335,10 @@ mod platform {
     use super::{Shared, io_err};
     use crate::error::AppResult;
 
-    pub fn open(_shared: Arc<Shared>) -> AppResult<()> {
+    /// Stands in for the audio unit; never created.
+    pub struct Unit;
+
+    pub fn open(_shared: Arc<Shared>) -> AppResult<Unit> {
         Err(io_err(
             "echo cancellation isn't available on this system yet",
         ))

@@ -70,6 +70,8 @@ enum Source {
 pub type SinkSlot = Arc<Mutex<Option<Sink>>>;
 
 /// Push mic audio (mono f32) into the slot's sink, if a recording is on.
+// Called by the voice processing unit, which only macOS has so far.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn feed(slot: &SinkSlot, samples: &[f32]) {
     if let Some(sink) = slot.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         sink.push(samples);

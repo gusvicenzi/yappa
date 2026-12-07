@@ -161,6 +161,17 @@ Goal: conversations stop opening the same way.
 - [x] **M9.1** Give each session an opening topic, derived from its id, in a section appended to the tutor prompt, and tell the model to skip stock openers.
 - [x] **M9.2** Settings → General → "Tutor creativity" (1–5, default 3) maps to a tutor temperature of 0.5, 0.6, 0.7, 0.82 or 0.95 (`tutor.creativity`). Analysis and summaries keep their own fixed temperatures.
 
+## M10 — Windows build and releases
+
+Goal: anyone can download a macOS or Windows build from GitHub Releases.
+
+- [x] **M10.1** Enable whisper-rs `metal` only on macOS, so whisper.cpp builds for the CPU on Windows.
+- [x] **M10.2** CI workflow: frontend checks on Ubuntu; `cargo fmt`, `clippy -D warnings` and `cargo test` on macOS and Windows.
+- [x] **M10.3** Release workflow: a `v*` tag builds the `.dmg` (ad-hoc signed) and the NSIS installer into a draft GitHub Release. README: install steps for unsigned builds, Windows build requirements, how to release.
+- [ ] **M10.4** 🙋 Make the repo public, get CI green on Windows (fix whatever the `not(macos)` paths turn up), tag `v0.1.0`, and smoke-test both installers on real machines: Ollama, mic permission, Whisper download, keychain.
+
+**Try it:** push `v0.1.0`; a draft release appears with a `.dmg` and a `-setup.exe` that install and hold a conversation.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.

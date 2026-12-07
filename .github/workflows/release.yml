@@ -1,0 +1,61 @@
+name: Release
+
+# Push a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) to
+# build the installers. The tag must match `version` in tauri.conf.json.
+# The result is a draft GitHub Release: check it, then press Publish.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            args: --bundles dmg
+          - name: Windows (x64)
+            os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # Node 24 still ships Corepack (Node 25+ dropped it), which provides the
+      # Yarn pinned in package.json. Enable it after setup-node, so its shim
+      # comes before the runner's own Yarn 1 on PATH (Windows). That rules out
+      # setup-node's Yarn cache, which needs Yarn 4 already in place.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+      - run: yarn install --immutable
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # Release builds use another profile (LTO); keep their cache apart
+          # from the CI workflow's debug cache.
+          shared-key: release
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No Apple Developer ID yet: ad-hoc sign the app ("-"). Downloaded
+          # copies still need "Open Anyway" in System Settings → Privacy &
+          # Security, but aren't reported as "damaged".
+          APPLE_SIGNING_IDENTITY: "-"
+        with:
+          tagName: v__VERSION__
+          releaseName: Yappa v__VERSION__
+          releaseBody: |
+            Unsigned preview build. See the README for how to open it on macOS and Windows.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

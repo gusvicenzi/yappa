@@ -46,6 +46,17 @@ Each language has its own conversations, level and progress. Pick them in the fi
 
 Corrections are explained in the language you practice from B1 up, and in your native language at A1–A2. Change it in Settings → "Explain corrections in".
 
+## Install
+
+Download the installer for your system from [Releases](https://github.com/gusvicenzi/yappa/releases): `.dmg` for macOS (Apple Silicon), `-setup.exe` for Windows (x64). You also need [Ollama](https://ollama.com) running locally.
+
+The builds aren't signed with a paid certificate yet, so the OS warns the first time you open them:
+
+- **macOS:** open the app once, dismiss the warning, then go to System Settings → Privacy & Security and click **Open Anyway**.
+- **Windows:** on the SmartScreen dialog click **More info → Run anyway**. Windows asks for microphone access the first time; if it doesn't, check Settings → Privacy & security → Microphone.
+
+On Windows, Whisper runs on the CPU (pick a smaller speech model), and only English replies are spoken unless you add Google Cloud voices; other languages show replies as text.
+
 ## Requirements (macOS, Apple Silicon)
 
 - Rust (stable) — https://rustup.rs
@@ -59,6 +70,20 @@ Corrections are explained in the language you practice from B1 up, and in your n
 yarn install
 yarn tauri dev
 ```
+
+### Building on Windows
+
+Visual Studio Build Tools ("Desktop development with C++"), Rust (stable, MSVC), Node 24 with Corepack, CMake, and [LLVM](https://github.com/llvm/llvm-project/releases) (whisper-rs needs `libclang`; set `LIBCLANG_PATH` if it isn't found). Then `yarn install` and `yarn tauri build`.
+
+## Releases
+
+CI (`.github/workflows/ci.yml`) runs the frontend checks plus `cargo fmt`, `clippy` and `test` on macOS and Windows for pushes to `main` and pull requests. To release, bump `version` in `src-tauri/tauri.conf.json` and `package.json`, then push a matching tag:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+`.github/workflows/release.yml` builds the macOS `.dmg` and the Windows installer into a draft GitHub Release; check it, then publish.
 
 ### Regenerating the screenshots
 
