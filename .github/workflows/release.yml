@@ -27,12 +27,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      # Node 24 still ships Corepack (Node 25+ dropped it).
-      - run: corepack enable
+      # Node 24 still ships Corepack (Node 25+ dropped it), which provides the
+      # Yarn pinned in package.json. Enable it after setup-node, so its shim
+      # comes before the runner's own Yarn 1 on PATH (Windows). That rules out
+      # setup-node's Yarn cache, which needs Yarn 4 already in place.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: yarn
+          package-manager-cache: false
+      - run: corepack enable
       - run: yarn install --immutable
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
