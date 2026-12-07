@@ -3,11 +3,12 @@
 // here and import it below. Emoji flags aren't used because Windows renders
 // them as letters.
 import br from "./br.svg";
+import de from "./de.svg";
 import es from "./es.svg";
 import gb from "./gb.svg";
 import it from "./it.svg";
 
-const FLAGS: Record<string, string> = { br, es, gb, it };
+const FLAGS: Record<string, string> = { br, de, es, gb, it };
 
 /**
  * A small flag for a pack's `flag` key (an ISO 3166 country code). Unknown

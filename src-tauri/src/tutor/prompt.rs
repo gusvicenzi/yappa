@@ -615,4 +615,43 @@ mod tests {
             include_str!("snapshots/summary_it_b1.txt")
         );
     }
+
+    /// German prompts, checked word for word (regenerate with
+    /// `YAPPA_UPDATE_SNAPSHOTS=1 cargo test german_prompts`).
+    #[test]
+    fn german_prompts_match_snapshots() {
+        let p = profile_in("de", "en", "B1");
+        if std::env::var_os("YAPPA_UPDATE_SNAPSHOTS").is_some() {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tutor/snapshots");
+            for (file, text) in [
+                ("tutor_de_b1.txt", tutor_system_prompt(&p).unwrap()),
+                (
+                    "analysis_de_b1.txt",
+                    analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap(),
+                ),
+                (
+                    "summary_de_b1.txt",
+                    session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+                ),
+            ] {
+                std::fs::write(format!("{dir}/{file}"), text).unwrap();
+            }
+            return;
+        }
+        let tutor = tutor_system_prompt(&p).unwrap();
+        assert!(tutor.contains("practice speaking German"));
+        assert!(tutor.contains("du with the learner"));
+        assert_eq!(tutor, include_str!("snapshots/tutor_de_b1.txt"));
+
+        let analysis = analysis_system_prompt(&p, &[], ExplanationLanguage::Auto).unwrap();
+        assert!(analysis.contains("expert German teacher"));
+        assert!(analysis.contains("- preposition_case:"));
+        assert!(analysis.contains("mit meine Freunde"), "has the example");
+        assert_eq!(analysis, include_str!("snapshots/analysis_de_b1.txt"));
+
+        assert_eq!(
+            session_summary_prompt(&p, ExplanationLanguage::Auto).unwrap(),
+            include_str!("snapshots/summary_de_b1.txt")
+        );
+    }
 }

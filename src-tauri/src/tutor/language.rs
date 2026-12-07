@@ -380,8 +380,90 @@ pub const ITALIAN: LanguagePack = LanguagePack {
     phonon_accent: None,
 };
 
+pub const GERMAN: LanguagePack = LanguagePack {
+    code: "de",
+    whisper_lang: "de",
+    name: "German",
+    prompt_name: "German",
+    native_name: "Deutsch",
+    flag: "de",
+    abbreviations: &[
+        "hr", "fr", "dr", "prof", "nr", "str", "st", "tel", "ca", "bzw", "usw", "evtl", "ggf",
+        "inkl", "vgl", "sog", "mio", "mrd", "z.b", "d.h", "u.a", "z.t",
+    ],
+    voice_sample: "Hallo! Lass uns zusammen Deutsch üben. Worüber möchtest du heute sprechen?",
+    tutor_notes: "Use standard German as spoken in Germany and du with the learner. Keep it natural and conversational.",
+    own_patterns: &[
+        (
+            "verb_second",
+            "Verb in second place in main clauses (heute gehe ich, dann habe ich gegessen)",
+        ),
+        (
+            "subordinate_word_order",
+            "Verb at the end after dass, wenn, ob, weil (ich glaube, dass er krank ist)",
+        ),
+        (
+            "preposition_case",
+            "Case after prepositions (mit dem Bus, für den Freund, in die Stadt / in der Stadt)",
+        ),
+        (
+            "accusative_dative",
+            "Accusative or dative after verbs (ich sehe den Mann, ich helfe dem Mann)",
+        ),
+        (
+            "gender_agreement",
+            "Noun gender: der, die or das (das Haus, die Wohnung, mein Auto)",
+        ),
+        (
+            "adjective_endings",
+            "Adjective endings before nouns (ein kleiner Hund, das neue Auto)",
+        ),
+        (
+            "auxiliary_haben_sein",
+            "Haben or sein in the Perfekt (ich bin gegangen, ich habe gegessen)",
+        ),
+        (
+            "past_participle",
+            "Past participle forms (gegangen, gekauft, angerufen, not gegeht)",
+        ),
+        (
+            "separable_verbs",
+            "Separable verbs (ich stehe um sieben auf, ich rufe dich an)",
+        ),
+        (
+            "plural_forms",
+            "Noun plurals (die Kinder, zwei Bücher, die Autos)",
+        ),
+        ("negation", "Nicht vs kein (ich habe kein Auto)"),
+        (
+            "reflexive_verbs",
+            "Reflexive verbs (ich freue mich, ich ziehe mir die Schuhe an)",
+        ),
+        (
+            "subjunctive",
+            "Konjunktiv II for wishes and polite requests (ich hätte gern, ich würde gehen)",
+        ),
+        (
+            "articles",
+            "Missing or extra articles (ich bin Lehrer, ich fahre in die Schweiz)",
+        ),
+        (
+            "verb_conjugation",
+            "Verb endings for the subject and tense (du sprichst, er fährt, wir waren)",
+        ),
+    ],
+    // The verb-last mistake uses "dass": main-clause order after "weil" is
+    // common in spoken German, so it makes a poor example of an error.
+    analysis_example: r#"Example. Learner: "Am Samstag ich bin mit meine Freunde ins Kino gegangen. Ich finde, dass der Film war super, und danach haben wir nach Hause gefahren."
+{"corrections":[{"kind":"grammar","original":"Am Samstag ich bin","suggestion":"Am Samstag bin ich","explanation":"Im Hauptsatz steht das Verb an zweiter Stelle: 'Am Samstag bin ich'.","severity":2,"pattern_key":"verb_second","pattern_description":"Verb in second place in main clauses"},{"kind":"grammar","original":"mit meine Freunde","suggestion":"mit meinen Freunden","explanation":"Nach 'mit' kommt immer der Dativ: 'mit meinen Freunden'.","severity":2,"pattern_key":"preposition_case","pattern_description":"Case after prepositions"},{"kind":"grammar","original":"dass der Film war super","suggestion":"dass der Film super war","explanation":"Nach 'dass' steht das Verb am Ende: 'dass der Film super war'.","severity":2,"pattern_key":"subordinate_word_order","pattern_description":"Verb at the end after dass, wenn, ob, weil"},{"kind":"grammar","original":"haben wir nach Hause gefahren","suggestion":"sind wir nach Hause gefahren","explanation":"'Fahren' ist hier eine Bewegung zu einem Ziel und bildet das Perfekt mit 'sein'.","severity":2,"pattern_key":"auxiliary_haben_sein","pattern_description":"Haben or sein in the Perfekt"}],"topics":[{"name":"Kinoabend","category":"hobbies"}],"vocabulary":[{"word":"Samstag","lemma":"Samstag","misused":false},{"word":"Freunde","lemma":"Freund","misused":true},{"word":"Kino","lemma":"Kino","misused":false},{"word":"gegangen","lemma":"gehen","misused":false},{"word":"Film","lemma":"Film","misused":false},{"word":"super","lemma":"super","misused":false},{"word":"gefahren","lemma":"fahren","misused":true}]}"#,
+    preferred_tts: "system",
+    system_voice_locales: &["de-DE"],
+    phonon_model: None,
+    phonon_accent: None,
+};
+
 /// Target languages Yappa supports today.
-pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH, PORTUGUESE_BR, ITALIAN];
+pub const SUPPORTED: &[LanguagePack] = &[ENGLISH, SPANISH, PORTUGUESE_BR, ITALIAN, GERMAN];
 
 pub fn pack(code: &str) -> Option<LanguagePack> {
     SUPPORTED.iter().copied().find(|p| p.code == code)
@@ -637,6 +719,33 @@ mod tests {
     }
 
     #[test]
+    fn german_has_its_own_keys() {
+        assert_eq!(pack("de"), Some(GERMAN));
+        assert_eq!(display_name("de"), Some(GERMAN.name));
+        let keys: Vec<_> = GERMAN.patterns().map(|(k, _)| k).collect();
+        for key in [
+            "verb_second",
+            "subordinate_word_order",
+            "preposition_case",
+            "accusative_dative",
+            "gender_agreement",
+            "adjective_endings",
+            "auxiliary_haben_sein",
+            "past_participle",
+            "separable_verbs",
+            "plural_forms",
+            "negation",
+            "reflexive_verbs",
+            "subjunctive",
+        ] {
+            assert!(keys.contains(&key), "{key}");
+        }
+        assert!(!keys.contains(&"auxiliary_essere_avere"), "no Italian keys");
+        assert!(GERMAN.tutor_notes.contains("du with the learner"));
+        assert_eq!(GERMAN.system_voice_locales, ["de-DE"]);
+    }
+
+    #[test]
     fn lists_supported_languages_for_the_ui() {
         let json = serde_json::to_value(list()).unwrap();
         assert_eq!(
@@ -651,5 +760,6 @@ mod tests {
         assert_eq!(json[1]["nativeName"], "Español");
         assert_eq!(json[2]["code"], "pt-BR");
         assert_eq!(json[3]["nativeName"], "Italiano");
+        assert_eq!(json[4]["nativeName"], "Deutsch");
     }
 }
