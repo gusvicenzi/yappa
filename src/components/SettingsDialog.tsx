@@ -22,6 +22,8 @@ import { SpeechModelPicker } from "./SpeechModelPicker";
 import { VoiceSettings } from "./VoiceSettings";
 
 interface Props {
+  /** The tab to open on. */
+  initialTab: SettingsTab;
   settings: Settings;
   profile: Profile;
   /** The learner's languages, for the Languages tab. */
@@ -39,8 +41,8 @@ interface Props {
   onClose: () => void;
 }
 
-type Tab = "general" | "models" | "languages";
-const TABS: { id: Tab; label: string }[] = [
+export type SettingsTab = "general" | "models" | "languages";
+const TABS: { id: SettingsTab; label: string }[] = [
   { id: "general", label: "General" },
   { id: "models", label: "Models" },
   { id: "languages", label: "Languages" },
@@ -53,6 +55,7 @@ const TABS: { id: Tab; label: string }[] = [
  */
 
 export function SettingsDialog({
+  initialTab,
   settings,
   profile,
   languages,
@@ -64,7 +67,7 @@ export function SettingsDialog({
   busy,
   onClose,
 }: Props) {
-  const [tab, setTab] = useState<Tab>("general");
+  const [tab, setTab] = useState(initialTab);
   const [langCode, setLangCode] = useState(profile.targetLang);
   const lang = languages.find((l) => l.targetLang === langCode) ?? languages[0] ?? null;
   const [models, setModels] = useState<ModelInfo[] | null>(null);

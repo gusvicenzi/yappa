@@ -6,7 +6,7 @@ import { CorrectionsPanel } from "./components/CorrectionsPanel";
 import { LlmBanner, useLlmStatus } from "./components/LlmBanner";
 import { ModelsPage } from "./components/ModelsPage";
 import { ProgressPage } from "./components/ProgressPage";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
 import { Toaster } from "./components/Toaster";
@@ -40,7 +40,8 @@ function App() {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [active, setActive] = useState<Session | null>(null);
   const [activeModel, setActiveModel] = useState<string>("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Settings is open, and the tab it opened on. */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   /** The open tutorial: shown by itself, or reopened from Settings. */
   const [tutorial, setTutorial] = useState<"first" | "replay" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -142,7 +143,7 @@ function App() {
 
   // "Yappa → Settings…" (⌘,) in the macOS menu bar.
   useEffect(() => {
-    const unlisten = listen("menu://open-settings", () => setSettingsOpen(true));
+    const unlisten = listen("menu://open-settings", () => setSettingsTab("general"));
     return () => {
       void unlisten.then((off) => off());
     };
@@ -165,14 +166,14 @@ function App() {
     } catch (e) {
       toast.error(errorMessage(e));
       void llm.recheck();
-      if (!settings?.llm.model) setSettingsOpen(true);
+      if (!settings?.llm.model) setSettingsTab("models");
     }
   }
 
   /** Settings → General → "Show tutorial". */
   function replayTutorial() {
     void api.stopPlayback().catch(() => {});
-    setSettingsOpen(false);
+    setSettingsTab(null);
     setTutorial("replay");
   }
 
@@ -246,7 +247,7 @@ function App() {
         onNew={(lang) => void newConversation(lang)}
         onActivate={activateOrToast}
         onAddLanguage={() => setAddingLanguage(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => setSettingsTab("general")}
         onOpenPage={setPage}
         page={page}
         busy={busy}
@@ -274,7 +275,7 @@ function App() {
             languageName={languageView(supported, active.targetLang).name}
             targetLang={active.targetLang}
             nativeLang={profile?.nativeLang ?? "und"}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setSettingsTab("general")}
             onTurnDone={refreshSessions}
             onTurnFailed={() => void llm.recheck()}
             onBusyChange={setBusy}
@@ -296,7 +297,7 @@ function App() {
             languageName={activeView?.name ?? null}
             hasModel={!!settings?.llm.model}
             onNew={() => void newConversation()}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setSettingsTab("models")}
           />
         )}
       </main>
@@ -335,15 +336,16 @@ function App() {
           onClose={() => void closeTutorial()}
           onStart={() =>
             void closeTutorial(() =>
-              settings.llm.model ? void newConversation() : setSettingsOpen(true),
+              settings.llm.model ? void newConversation() : setSettingsTab("models"),
             )
           }
         />
       )}
 
       {/* ⌘, during the tutorial: Settings opens once it closes. */}
-      {settingsOpen && !tutorial && settings && profile && (
+      {settingsTab && !tutorial && settings && profile && (
         <SettingsDialog
+          initialTab={settingsTab}
           settings={settings}
           profile={profile}
           languages={languages}
@@ -353,7 +355,7 @@ function App() {
           onLevelChange={() => void refreshLanguages()}
           onShowTutorial={replayTutorial}
           busy={busy}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => setSettingsTab(null)}
         />
       )}
 
