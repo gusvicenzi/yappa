@@ -15,7 +15,7 @@ interface Props {
 
 /**
  * Hold-to-talk: press and hold the button, or hold Space while the text box
- * isn't focused. Releasing sends; a very short tap or losing window focus
+ * isn't focused and no dialog is open. Releasing sends; a very short tap or losing window focus
  * cancels.
  */
 export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: Props) {
@@ -69,13 +69,18 @@ export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: P
       t instanceof HTMLElement &&
       (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable);
 
+    // Over the chat (Settings, the tutorial…), Space presses the dialog's buttons.
+    const dialogOpen = () => document.querySelector('[aria-modal="true"], dialog[open]') !== null;
+
     function keyDown(e: KeyboardEvent) {
-      if (e.code !== "Space" || e.repeat || typing(e.target)) return;
+      if (e.code !== "Space" || e.repeat || typing(e.target) || dialogOpen()) return;
       e.preventDefault();
       press();
     }
     function keyUp(e: KeyboardEvent) {
-      if (e.code !== "Space" || typing(e.target)) return;
+      // Not holding: leave the key alone. Holding: release, even if a dialog
+      // opened meanwhile.
+      if (e.code !== "Space" || typing(e.target) || pressedAt.current === null) return;
       e.preventDefault();
       release();
     }

@@ -152,18 +152,6 @@ export function Tutorial({ hasModel, replay, onClose, onStart }: Props) {
     return () => dialog.close();
   }, []);
 
-  // Reopened over a conversation, Space would reach hold-to-talk's listener on
-  // `window` and record. Capture runs first; buttons still react to Space.
-  useEffect(() => {
-    const block = (e: KeyboardEvent) => e.code === "Space" && e.stopImmediatePropagation();
-    window.addEventListener("keydown", block, true);
-    window.addEventListener("keyup", block, true);
-    return () => {
-      window.removeEventListener("keydown", block, true);
-      window.removeEventListener("keyup", block, true);
-    };
-  }, []);
-
   const slide = SLIDES[index];
   const last = index === SLIDES.length - 1;
 
