@@ -32,6 +32,10 @@ interface Props {
   onProfileChange: (p: Profile) => void;
   /** A language's level changed: reload the languages and the profile. */
   onLevelChange: () => void;
+  /** Close Settings and open the tutorial. */
+  onShowTutorial: () => void;
+  /** A conversation turn is running (the tutorial would cover it). */
+  busy: boolean;
   onClose: () => void;
 }
 
@@ -56,6 +60,8 @@ export function SettingsDialog({
   onLlmAddressChange,
   onProfileChange,
   onLevelChange,
+  onShowTutorial,
+  busy,
   onClose,
 }: Props) {
   const [tab, setTab] = useState<Tab>("general");
@@ -330,6 +336,23 @@ export function SettingsDialog({
                     </span>
                   </span>
                 </label>
+              </section>
+
+              <section className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-medium">Tutorial</h3>
+                  <p className="text-xs text-slate-500">
+                    How to talk, replay, translate and read your feedback.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onShowTutorial}
+                  disabled={busy}
+                  className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Show tutorial
+                </button>
               </section>
             </>
           )}

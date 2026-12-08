@@ -169,6 +169,13 @@ function App() {
     }
   }
 
+  /** Settings → General → "Show tutorial". */
+  function replayTutorial() {
+    void api.stopPlayback().catch(() => {});
+    setSettingsOpen(false);
+    setTutorial("replay");
+  }
+
   /** Close the tutorial for good, then run `next`. */
   async function closeTutorial(next?: () => void) {
     setTutorial(null);
@@ -271,7 +278,8 @@ function App() {
             onTurnDone={refreshSessions}
             onTurnFailed={() => void llm.recheck()}
             onBusyChange={setBusy}
-            handsFree={settings?.vad.handsFree ?? false}
+            // Paused (mic closed) while the tutorial is open over the chat.
+            handsFree={(settings?.vad.handsFree ?? false) && !tutorial}
             onHandsFreeChange={(on) => void saveHandsFree(on)}
           />
         ) : active ? (
@@ -343,6 +351,8 @@ function App() {
           onLlmAddressChange={() => void llm.recheck()}
           onProfileChange={setProfile}
           onLevelChange={() => void refreshLanguages()}
+          onShowTutorial={replayTutorial}
+          busy={busy}
           onClose={() => setSettingsOpen(false)}
         />
       )}
