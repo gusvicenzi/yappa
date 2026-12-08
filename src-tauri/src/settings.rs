@@ -81,6 +81,8 @@ pub struct SetupSettings {
     pub completed: bool,
     /// The hardware preset the learner chose, if any.
     pub preset: Option<PresetId>,
+    /// The tutorial was finished or skipped; don't open it by itself again.
+    pub tutorial_seen: bool,
 }
 
 impl Default for EngineIds {
@@ -275,6 +277,7 @@ mod tests {
         s.tts.auto_speak = false;
         s.setup.completed = true;
         s.setup.preset = Some(PresetId::Balanced);
+        s.setup.tutorial_seen = true;
         s.audio.input_device = Some("coreaudio:BuiltInMicrophoneDevice".into());
         s.stt
             .model_by_lang

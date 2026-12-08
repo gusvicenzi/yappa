@@ -128,7 +128,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
         ...settings,
         llm: { ...settings.llm, model: llm },
         stt: { ...settings.stt, whisperModel: whisper },
-        setup: { completed: true, preset: presetId },
+        setup: { ...settings.setup, completed: true, preset: presetId },
       };
       onDone(await api.updateSettings(next), p);
     } catch (e) {

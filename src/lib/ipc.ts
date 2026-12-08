@@ -100,8 +100,8 @@ export interface Settings {
   patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
   /** Rust `vad::VadSettings` (voice activity detection, M5). */
   vad: VadSettings;
-  /** First-run wizard (M5.4). */
-  setup: { completed: boolean; preset: PresetId | null };
+  /** First-run wizard (M5.4) and tutorial (M14). */
+  setup: { completed: boolean; preset: PresetId | null; tutorialSeen: boolean };
   /** Microphone (`InputDevice.id`); null = system default. */
   audio: { inputDevice: string | null };
   analysis: { explanationLanguage: ExplanationLanguage };

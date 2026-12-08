@@ -205,6 +205,17 @@ Goal: a learner who runs Ollama on a home server can point Yappa at it. `llm.oll
 
 **Try it:** enter `192.168.1.50:11434` (your server's IP) and press Save. The tutor models listed are the server's. A wrong address shows what to check, and a bad one isn't saved.
 
+## M14 — First-time tutorial
+
+Goal: a new learner sees how to talk, replay, translate and read feedback before the first conversation. Skipping it by mistake is fine: Settings can show it again.
+
+- [x] **M14.1** `setup.tutorialSeen` (default `false`, no migration): set when the tutorial is finished or skipped.
+- [ ] **M14.2** `Tutorial.tsx`: four slides with small examples. It opens after the setup wizard (finished or skipped), or at launch if it was never seen and there are no conversations.
+- [ ] **M14.3** Settings → General → "Show tutorial". While it's open, Space doesn't record and hands-free pauses.
+- [ ] **M14.4** `/showcase.html?screen=tutorial` and docs.
+
+**Try it:** on a fresh install, skip setup and skip the tutorial. Restart: it stays closed. Open it again from Settings → General → Show tutorial.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.

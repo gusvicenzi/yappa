@@ -53,7 +53,7 @@ let settings: Settings = {
     bargeInThreshold: 0.8,
     bargeInMs: 300,
   },
-  setup: { completed: true, preset: "balanced" },
+  setup: { completed: true, preset: "balanced", tutorialSeen: true },
   audio: { inputDevice: null },
   analysis: { explanationLanguage: "auto" },
   tutor: { creativity: 3 },
@@ -610,7 +610,7 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
   if (screen === "wizard") {
     settings = {
       ...settings,
-      setup: { completed: false, preset: null },
+      setup: { completed: false, preset: null, tutorialSeen: false },
       llm: { ...settings.llm, model: null },
     };
     profile = { ...profile, nativeLang: "und" };
