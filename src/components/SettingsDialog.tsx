@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   api,
   CEFR_LEVELS,
+  DEFAULT_OLLAMA_URL,
   errorMessage,
   type AppInfo,
   type CefrLevel,
@@ -15,6 +16,7 @@ import { Flag } from "./flags/Flag";
 import { CloudVoicesSettings } from "./CloudVoicesSettings";
 import { LanguageSpeechModels } from "./LanguageSpeechModels";
 import { MicrophoneSettings } from "./MicrophoneSettings";
+import { OllamaAddressSettings } from "./OllamaAddressSettings";
 import type { SidebarLanguage } from "./Sidebar";
 import { SpeechModelPicker } from "./SpeechModelPicker";
 import { VoiceSettings } from "./VoiceSettings";
@@ -25,6 +27,8 @@ interface Props {
   /** The learner's languages, for the Languages tab. */
   languages: SidebarLanguage[];
   onSettingsChange: (s: Settings) => void;
+  /** Yappa now talks to another Ollama server: check that it answers. */
+  onLlmAddressChange: () => void;
   onProfileChange: (p: Profile) => void;
   /** A language's level changed: reload the languages and the profile. */
   onLevelChange: () => void;
@@ -49,6 +53,7 @@ export function SettingsDialog({
   profile,
   languages,
   onSettingsChange,
+  onLlmAddressChange,
   onProfileChange,
   onLevelChange,
   onClose,
@@ -406,6 +411,18 @@ export function SettingsDialog({
               <section>
                 <CloudVoicesSettings />
               </section>
+
+              {/* Starts open when a custom address is in use, so it's easy to find. */}
+              <AdvancedSection startOpen={settings.llm.ollamaUrl !== DEFAULT_OLLAMA_URL}>
+                <OllamaAddressSettings
+                  settings={settings}
+                  onSaved={(s) => {
+                    onSettingsChange(s);
+                    onLlmAddressChange();
+                    loadModels();
+                  }}
+                />
+              </AdvancedSection>
             </>
           )}
 
@@ -488,5 +505,20 @@ export function SettingsDialog({
         )}
       </div>
     </div>
+  );
+}
+
+/** Collapsed settings most learners never need. */
+function AdvancedSection({ startOpen, children }: { startOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="border-t border-slate-200 pt-4"
+    >
+      <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
+      <div className="mt-3">{children}</div>
+    </details>
   );
 }

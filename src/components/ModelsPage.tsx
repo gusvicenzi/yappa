@@ -172,7 +172,8 @@ export function ModelsPage({
           </>
         )}
 
-        <OllamaModels selected={settings.llm.model} />
+        {/* Reloads when the Ollama address changes. */}
+        <OllamaModels key={settings.llm.ollamaUrl} selected={settings.llm.model} />
       </div>
 
       {licenseFor && (

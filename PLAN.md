@@ -196,6 +196,15 @@ Goal: a learner who doesn't understand the tutor can read the message, or one wo
 
 **Try it:** with Portuguese as your native language, chat in German. Click the icon beside a reply to read it in Portuguese, then click a word to see its meaning and click elsewhere to close it.
 
+## M13 — Ollama on another computer
+
+Goal: a learner who runs Ollama on a home server can point Yappa at it. `llm.ollamaUrl` already existed, with no UI.
+
+- [x] **M13.1** Settings → Models → Advanced → "Ollama address": an IP or name with a port, or a full URL. `llm::ollama::normalize_url` validates and completes it on save, then the UI checks the connection. Errors for a remote address say what to check there. `NSLocalNetworkUsageDescription` for macOS's Local Network prompt.
+- [ ] **M13.2** 🙋 Try it from a bundled build against Ollama on a second machine (`OLLAMA_HOST=0.0.0.0`): the macOS Local Network prompt, a spoken turn, then "Use this computer" to go back.
+
+**Try it:** enter `192.168.1.50:11434` (your server's IP) and press Save. The tutor models listed are the server's. A wrong address shows what to check, and a bad one isn't saved.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.

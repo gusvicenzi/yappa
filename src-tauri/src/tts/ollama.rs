@@ -53,10 +53,7 @@ impl OllamaTts {
 
     fn transport_err(&self, e: reqwest::Error) -> AppError {
         if e.is_connect() {
-            tts_err(format!(
-                "Ollama isn't running at {}. Open the Ollama app or run `ollama serve`.",
-                self.base_url
-            ))
+            tts_err(crate::llm::ollama::unreachable_message(&self.base_url))
         } else {
             tts_err(format!("speech request failed: {e}"))
         }

@@ -98,6 +98,8 @@ impl Default for EngineIds {
 pub struct LlmSettings {
     /// Chosen in the model picker (M1). `None` until the user picks one.
     pub model: Option<String>,
+    /// Base URL of the Ollama server, for the tutor and for Phonon voices.
+    /// Saved through `llm::ollama::normalize_url`.
     pub ollama_url: String,
 }
 
@@ -105,7 +107,7 @@ impl Default for LlmSettings {
     fn default() -> Self {
         Self {
             model: None,
-            ollama_url: "http://localhost:11434".into(),
+            ollama_url: crate::llm::ollama::DEFAULT_URL.into(),
         }
     }
 }

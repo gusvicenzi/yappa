@@ -301,6 +301,7 @@ function App() {
           profile={profile}
           languages={languages}
           onSettingsChange={setSettings}
+          onLlmAddressChange={() => void llm.recheck()}
           onProfileChange={setProfile}
           onLevelChange={() => void refreshLanguages()}
           onClose={() => setSettingsOpen(false)}

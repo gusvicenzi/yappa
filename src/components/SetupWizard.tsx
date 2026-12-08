@@ -249,6 +249,12 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                       ? "Yappa can't reach Ollama, which runs the tutor. Open the Ollama app, then retry."
                       : "Ollama has no chat models yet."}
                   </p>
+                  {check.llmError && (
+                    <p>
+                      Is Ollama on another computer? Finish setup, then enter its address in
+                      Settings → Models → Advanced.
+                    </p>
+                  )}
                   <p>
                     Install a chat model with about {Math.floor(preset.llmMaxBillions)}B parameters
                     or fewer from ollama.com/library, for example:

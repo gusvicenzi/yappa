@@ -477,6 +477,8 @@ Tutor models are listed read-only from Ollama (size, parameters, "In use"), with
 
 **Errors and status (M5.6).** Errors from user actions (a failed turn, a failed download, a TTS error) show as toasts from `lib/toast.ts`, a small global store that any handler can push to, rendered by `<Toaster />`. Errors that replace a page's content (a page that couldn't load) stay inline. `useLlmStatus` in `LlmBanner.tsx` calls `check_llm` on start, on window focus, after a failed turn, and every 5 s while the provider is down. While it's down, a banner above the main area says so, with the provider's own reason and a Retry button; it clears itself once Ollama answers.
 
+**Ollama address (M13).** `llm.ollamaUrl` is the base URL for both `OllamaProvider` and `OllamaTts`. `update_settings` passes it through `llm::ollama::normalize_url`, which follows `OLLAMA_HOST`'s rules: a bare host means `http` and port 11434, and a full URL keeps its scheme's port and path. Credentials in the URL are rejected, because settings are plain text. An unreachable address is still saved (the server may just be off), and the UI then shows the `check_llm` result. macOS asks for Local Network access on the first connection to a LAN address (`NSLocalNetworkUsageDescription`).
+
 ## Builds and releases (M10)
 
 - **Platforms:** macOS Apple Silicon and Windows x64. `whisper-rs`'s `metal` feature is enabled only under `[target.'cfg(target_os = "macos")'.dependencies]` (Cargo merges it with the base entry), so Windows builds whisper.cpp for the CPU. GPU Whisper on Windows (`vulkan`/`cuda`) is a later option. macOS-only code (`say`, Voice Processing I/O, mic transport type) is behind `cfg(target_os = "macos")` with fallbacks elsewhere.

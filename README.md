@@ -51,7 +51,7 @@ Corrections are explained in the language you practice from B1 up, and in your n
 
 ## Install
 
-Download the installer for your system from [Releases](https://github.com/gusvicenzi/yappa/releases): `.dmg` for macOS (Apple Silicon), `-setup.exe` for Windows (x64). You also need [Ollama](https://ollama.com) running locally.
+Download the installer for your system from [Releases](https://github.com/gusvicenzi/yappa/releases): `.dmg` for macOS (Apple Silicon), `-setup.exe` for Windows (x64). You also need [Ollama](https://ollama.com), on the same computer or [on another one](#ollama-on-another-computer).
 
 The builds aren't signed with a paid certificate yet, so the OS warns the first time you open them:
 
@@ -59,6 +59,14 @@ The builds aren't signed with a paid certificate yet, so the OS warns the first 
 - **Windows:** on the SmartScreen dialog click **More info → Run anyway**. Windows asks for microphone access the first time; if it doesn't, check Settings → Privacy & security → Microphone.
 
 On Windows, Whisper runs on the CPU (pick a smaller speech model), and only English replies are spoken unless you add Google Cloud voices; other languages show replies as text.
+
+### Ollama on another computer
+
+1. On that computer, start Ollama with `OLLAMA_HOST=0.0.0.0` so it accepts connections from your network.
+2. In Yappa, open Settings → Models → Advanced and enter its IP and port, for example `192.168.1.50:11434`. A full URL such as `https://ollama.example.com` works too.
+3. On macOS, allow Yappa to find devices on your local network when asked (later: System Settings → Privacy & Security → Local Network).
+
+Your conversations are then sent to that computer, unencrypted over plain `http`. Ollama has no password, so do this only on a network you trust. Whisper still runs on your own computer.
 
 ## Requirements (macOS, Apple Silicon)
 

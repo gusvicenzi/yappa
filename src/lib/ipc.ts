@@ -72,8 +72,13 @@ export interface AppInfo {
   profile: Profile;
 }
 
+/** Mirrors `llm::ollama::DEFAULT_URL`. */
+export const DEFAULT_OLLAMA_URL = "http://localhost:11434";
+
 export interface Settings {
   engines: EngineIds;
+  /** `ollamaUrl`: the Ollama server's base URL. `updateSettings` also takes a
+   *  bare "host:port" and returns the full URL. */
   llm: { model: string | null; ollamaUrl: string };
   stt: {
     /** Default model, for every language it handles without a pick of its own. */
