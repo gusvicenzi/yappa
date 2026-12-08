@@ -151,7 +151,8 @@ const KIND_STYLE: Record<Correction["kind"], string> = {
 
 const SEVERITY_LABEL = ["", "Minor", "Mistake", "Unclear"];
 
-function CorrectionCard({ correction: c }: { correction: Correction }) {
+/** One correction, as a list item (also the tutorial's example). */
+export function CorrectionCard({ correction: c }: { correction: Correction }) {
   return (
     <li className="rounded-lg border border-slate-200 px-3 py-2">
       <div className="mb-1 flex items-center gap-2">

@@ -10,6 +10,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
 import { Toaster } from "./components/Toaster";
+import { Tutorial } from "./components/Tutorial";
 import type { Page, SidebarLanguage } from "./components/Sidebar";
 import {
   api,
@@ -26,6 +27,9 @@ import {
 import { languageView } from "./lib/languages";
 import { toast } from "./lib/toast";
 
+/** First run. Installs from before M5.4 already have a model: no wizard. */
+const needsSetup = (s: Settings) => !s.setup.completed && !s.llm.model;
+
 function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -37,6 +41,8 @@ function App() {
   const [active, setActive] = useState<Session | null>(null);
   const [activeModel, setActiveModel] = useState<string>("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The open tutorial: shown by itself, or reopened from Settings. */
+  const [tutorial, setTutorial] = useState<"first" | "replay" | null>(null);
   const [busy, setBusy] = useState(false);
   /** A page shown in the main area instead of a conversation. */
   const [page, setPage] = useState<Page | null>(null);
@@ -56,6 +62,10 @@ function App() {
         setProfile(p);
         setSessions(list);
         setSupported(langs);
+        // Closed halfway through last time. Learners with conversations from
+        // before the tutorial existed don't need it. Decided once, here:
+        // deleting the last conversation mustn't open it.
+        if (!needsSetup(s) && !s.setup.tutorialSeen && list.length === 0) setTutorial("first");
       })
       .catch((e: unknown) => toast.error(errorMessage(e)));
   }, []);
@@ -157,6 +167,21 @@ function App() {
       void llm.recheck();
       if (!settings?.llm.model) setSettingsOpen(true);
     }
+  }
+
+  /** Close the tutorial for good, then run `next`. */
+  async function closeTutorial(next?: () => void) {
+    setTutorial(null);
+    if (settings && !settings.setup.tutorialSeen) {
+      try {
+        // Saved before `next`, which may save settings of its own.
+        const setup = { ...settings.setup, tutorialSeen: true };
+        setSettings(await api.updateSettings({ ...settings, setup }));
+      } catch (e) {
+        toast.error(errorMessage(e));
+      }
+    }
+    next?.();
   }
 
   function selectSession(id: string) {
@@ -268,14 +293,14 @@ function App() {
         )}
       </main>
 
-      {/* First run. Installs from before M5.4 already have a model: no wizard. */}
-      {settings && profile && !settings.setup.completed && !settings.llm.model ? (
+      {settings && profile && needsSetup(settings) ? (
         <SetupWizard
           settings={settings}
           profile={profile}
           supported={supported}
           onDone={(s, p) => {
             setSettings(s);
+            if (!s.setup.tutorialSeen) setTutorial("first");
             if (!p) return;
             setProfile(p);
             api
@@ -295,7 +320,21 @@ function App() {
         />
       )}
 
-      {settingsOpen && settings && profile && (
+      {tutorial && settings && (
+        <Tutorial
+          hasModel={!!settings.llm.model}
+          replay={tutorial === "replay"}
+          onClose={() => void closeTutorial()}
+          onStart={() =>
+            void closeTutorial(() =>
+              settings.llm.model ? void newConversation() : setSettingsOpen(true),
+            )
+          }
+        />
+      )}
+
+      {/* ⌘, during the tutorial: Settings opens once it closes. */}
+      {settingsOpen && !tutorial && settings && profile && (
         <SettingsDialog
           settings={settings}
           profile={profile}
