@@ -615,6 +615,9 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
     };
     profile = { ...profile, nativeLang: "und" };
   }
+  if (screen === "tutorial" && cmd === "get_settings") {
+    settings = { ...settings, setup: { ...settings.setup, tutorialSeen: false } };
+  }
   const chatById = (id: unknown) => CHATS.find((c) => c.id === id);
 
   switch (cmd) {
@@ -690,7 +693,7 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
     case "list_learner_languages":
       return screen === "wizard" ? [] : learnerLanguages;
     case "list_sessions":
-      return screen === "wizard" ? [] : CHATS.map(sessionItem);
+      return screen === "wizard" || screen === "tutorial" ? [] : CHATS.map(sessionItem);
     case "start_session":
       return sessionOf(CHATS[0]);
     case "end_session":

@@ -37,6 +37,8 @@ Sample data: a Brazilian learner practicing English, Spanish and Italian.
 
 Each language has its own conversations, level and progress. Pick them in the first-run wizard, or with **+ Add a language** in the sidebar.
 
+After setup, a short tutorial shows how to talk, replay, translate and read your feedback. See it again in **Settings → General → Show tutorial**.
+
 **Better voices (macOS):** System Settings → Accessibility → Spoken Content → System voice → Manage Voices… and download an "Enhanced" or "Premium" voice for each language you practice. Yappa picks the best installed one; you can change it in Settings → Languages. On Windows, only English is spoken for now; other languages show replies as text.
 
 **Google Cloud voices (optional, any OS):** natural voices for every language, including Italian. Only the tutor's replies in the languages you switch over are sent to Google; everything else stays local. The free tier covers about 1 million characters a month of Chirp 3 HD voices (check Google's pricing page for current numbers).
@@ -98,7 +100,7 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ### Regenerating the screenshots
 
-`/showcase.html` runs the real UI against fake data (`src/showcase/`), so it needs no Ollama, models or microphone. With `yarn dev` running, open <http://localhost:1420/showcase.html> (add `?screen=wizard` for the first-run setup). The images in `docs/screenshots/` were captured from it at 1280×800, 2× scale.
+`/showcase.html` runs the real UI against fake data (`src/showcase/`), so it needs no Ollama, models or microphone. With `yarn dev` running, open <http://localhost:1420/showcase.html> (add `?screen=wizard` for the first-run setup, or `?screen=tutorial` for the tutorial). The images in `docs/screenshots/` were captured from it at 1280×800, 2× scale.
 
 ## License
 

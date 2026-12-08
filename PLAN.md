@@ -212,7 +212,7 @@ Goal: a new learner sees how to talk, replay, translate and read feedback before
 - [x] **M14.1** `setup.tutorialSeen` (default `false`, no migration): set when the tutorial is finished or skipped.
 - [x] **M14.2** `Tutorial.tsx`: four slides with small examples. It opens after the setup wizard (finished or skipped), or at launch if it was never seen and there are no conversations.
 - [x] **M14.3** Settings → General → "Show tutorial". While it's open, Space doesn't record and hands-free pauses.
-- [ ] **M14.4** `/showcase.html?screen=tutorial` and docs.
+- [x] **M14.4** `/showcase.html?screen=tutorial` and docs.
 
 **Try it:** on a fresh install, skip setup and skip the tutorial. Restart: it stays closed. Open it again from Settings → General → Show tutorial.
 

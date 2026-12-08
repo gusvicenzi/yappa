@@ -1,6 +1,7 @@
 // Dev-only: runs the real UI against fake data so README screenshots don't
 // need Ollama, Whisper or a microphone. Open `/showcase.html` with `yarn dev`
-// (`?screen=wizard` for the first-run wizard). Not part of the app bundle.
+// (`?screen=wizard` for the first-run wizard, `?screen=tutorial` for the
+// tutorial). Not part of the app bundle.
 import { mockIPC } from "@tauri-apps/api/mocks";
 import React from "react";
 import ReactDOM from "react-dom/client";
