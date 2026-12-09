@@ -1,4 +1,5 @@
 import { useMessages } from "../i18n";
+import { licenseSummary } from "../i18n/catalog";
 import { formatBytes } from "../lib/format";
 import type { ModelStatus } from "../lib/ipc";
 
@@ -27,7 +28,7 @@ export function LicenseDialog({
         <p className="text-sm text-slate-600">{t.licenseSize(formatBytes(model.sizeBytes))}</p>
         <div className="space-y-1 rounded-md bg-slate-50 p-3 text-sm">
           <p className="font-medium">{model.license.name}</p>
-          <p className="text-slate-600">{model.license.summary}</p>
+          <p className="text-slate-600">{licenseSummary(model.license)}</p>
           <p className="font-mono text-xs break-all text-slate-500 select-all">
             {model.license.url}
           </p>

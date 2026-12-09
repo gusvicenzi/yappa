@@ -57,4 +57,41 @@ mod tests {
             r#""pt-BR""#
         );
     }
+
+    /// The interface's translations of text that comes from Rust (model
+    /// descriptions, license summaries, starter mistakes) live in
+    /// `src/i18n/catalog/<lang>.json`. Every entry here needs one there, so
+    /// a new model or starter mistake can't ship untranslated.
+    #[test]
+    fn every_catalog_has_every_rust_text() {
+        use crate::models::registry::CATALOG;
+        use crate::tutor::language::SUPPORTED;
+
+        let catalogs = [("pt-BR", include_str!("../../src/i18n/catalog/pt-BR.json"))];
+        for (lang, json) in catalogs {
+            let cat: serde_json::Value = serde_json::from_str(json).unwrap();
+            let has = |path: &str| {
+                cat.pointer(path)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.is_empty())
+            };
+            for m in CATALOG {
+                assert!(has(&format!("/models/{}", m.id)), "{lang}: model {}", m.id);
+                assert!(
+                    has(&format!("/licenses/{}", m.license.id)),
+                    "{lang}: license {}",
+                    m.license.id
+                );
+            }
+            for pack in SUPPORTED {
+                for (key, _) in pack.patterns() {
+                    assert!(
+                        has(&format!("/mistakes/{}/{key}", pack.code)),
+                        "{lang}: mistake {key} in {}",
+                        pack.code
+                    );
+                }
+            }
+        }
+    }
 }

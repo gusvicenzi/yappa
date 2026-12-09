@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { locale, useMessages } from "../i18n";
+import { mistakeDescription } from "../i18n/catalog";
 import { api, errorMessage, type PatternStatus, type ProgressSummary } from "../lib/ipc";
 import { Flag } from "./flags/Flag";
 import type { SidebarLanguage } from "./Sidebar";
@@ -58,13 +59,21 @@ export function ProgressPage({
             })}
           </div>
         )}
-        <ProgressBody data={data} error={error} />
+        <ProgressBody data={data} error={error} targetLang={targetLang} />
       </div>
     </div>
   );
 }
 
-function ProgressBody({ data, error }: { data: ProgressSummary | null; error: string | null }) {
+function ProgressBody({
+  data,
+  error,
+  targetLang,
+}: {
+  data: ProgressSummary | null;
+  error: string | null;
+  targetLang: string;
+}) {
   const t = useMessages().progress;
   if (error) {
     return (
@@ -103,7 +112,7 @@ function ProgressBody({ data, error }: { data: ProgressSummary | null; error: st
         {data.patterns.length === 0 ? (
           <Empty>{t.noMistakes}</Empty>
         ) : (
-          <PatternList patterns={data.patterns} />
+          <PatternList patterns={data.patterns} targetLang={targetLang} />
         )}
       </Section>
 
@@ -179,7 +188,13 @@ const STATUS: Record<PatternStatus, { icon: string; style: string }> = {
   mastered: { icon: "✓", style: "bg-emerald-50 text-emerald-800" },
 };
 
-function PatternList({ patterns }: { patterns: ProgressSummary["patterns"] }) {
+function PatternList({
+  patterns,
+  targetLang,
+}: {
+  patterns: ProgressSummary["patterns"];
+  targetLang: string;
+}) {
   const t = useMessages().progress;
   const max = Math.max(...patterns.map((p) => p.occurrences));
   return (
@@ -189,7 +204,9 @@ function PatternList({ patterns }: { patterns: ProgressSummary["patterns"] }) {
         return (
           <li key={p.key} className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
-              <div className="text-sm text-slate-900">{p.description}</div>
+              <div className="text-sm text-slate-900">
+                {mistakeDescription(targetLang, p.key, p.description)}
+              </div>
               <div className="mt-1.5 flex items-center gap-2">
                 {/* Thin magnitude bar; the count beside it carries the value. */}
                 <div className="h-1.5 w-32 rounded-full bg-slate-100">

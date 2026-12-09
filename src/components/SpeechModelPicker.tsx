@@ -8,6 +8,7 @@ import {
   type ModelStatus,
 } from "../lib/ipc";
 import { useMessages } from "../i18n";
+import { modelDescription } from "../i18n/catalog";
 import { formatBytes } from "../lib/format";
 import { LicenseDialog } from "./LicenseDialog";
 
@@ -90,7 +91,7 @@ export function SpeechModelPicker({ kind = "stt", selected, onSelect }: Props) {
                 <span className="flex-1">
                   <span className="font-medium">{m.name}</span>{" "}
                   <span className="text-slate-500">· {formatBytes(m.sizeBytes)}</span>
-                  <span className="block text-xs text-slate-500">{m.description}</span>
+                  <span className="block text-xs text-slate-500">{modelDescription(m)}</span>
                   {downloading && progress && (
                     <span className="mt-1 block h-1.5 overflow-hidden rounded bg-slate-200">
                       <span

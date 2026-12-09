@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { locale, useMessages } from "../i18n";
+import { licenseSummary, modelDescription } from "../i18n/catalog";
 import { formatBytes } from "../lib/format";
 import {
   api,
@@ -230,13 +231,13 @@ function ModelRow({
               </span>
             )}
           </p>
-          <p className="text-xs text-slate-600">{m.description}</p>
+          <p className="text-xs text-slate-600">{modelDescription(m)}</p>
           <details className="mt-1 text-xs text-slate-500">
             <summary className="cursor-pointer">
               {m.license.name}
               {m.installedAt && t.downloadedOn(formatDate(m.installedAt))}
             </summary>
-            <p className="mt-1">{m.license.summary}</p>
+            <p className="mt-1">{licenseSummary(m.license)}</p>
             <p className="font-mono break-all select-all">{m.license.url}</p>
           </details>
           {progress && (

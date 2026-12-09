@@ -366,14 +366,14 @@ const PROGRESS: Record<string, ProgressSummary> = {
     totals: { sessions: 23, messages: 318, corrections: 74, words: 412, patternsMastered: 3 },
     patterns: [
       {
-        key: "past-simple",
+        key: "past_simple_form",
         description: "Past simple instead of present when telling a story",
         occurrences: 14,
         status: "improving",
         lastSeen: ago(14),
       },
       {
-        key: "make-vs-do",
+        key: "word_choice",
         description: "Confusing “make” and “do”",
         occurrences: 9,
         status: "active",
@@ -394,14 +394,14 @@ const PROGRESS: Record<string, ProgressSummary> = {
         lastSeen: ago(3 * DAY),
       },
       {
-        key: "third-person-s",
+        key: "third_person_s",
         description: "Third-person -s (“she play” → “she plays”)",
         occurrences: 11,
         status: "mastered",
         lastSeen: ago(12 * DAY),
       },
       {
-        key: "prepositions-time",
+        key: "prepositions",
         description: "Prepositions of time (“in Monday” → “on Monday”)",
         occurrences: 7,
         status: "mastered",
@@ -434,14 +434,14 @@ const PROGRESS: Record<string, ProgressSummary> = {
     totals: { sessions: 8, messages: 96, corrections: 31, words: 140, patternsMastered: 0 },
     patterns: [
       {
-        key: "gender-agreement",
+        key: "gender_agreement",
         description: "Gender agreement between nouns and adjectives",
         occurrences: 7,
         status: "active",
         lastSeen: ago(DAY + 120),
       },
       {
-        key: "ser-estar",
+        key: "ser_estar",
         description: "Choosing between “ser” and “estar”",
         occurrences: 5,
         status: "active",
