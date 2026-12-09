@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useMessages } from "../i18n";
 import { api, errorMessage, type InputDevice, type Settings } from "../lib/ipc";
 
 interface Props {
@@ -8,6 +9,8 @@ interface Props {
 
 /** Which microphone to record from. */
 export function MicrophoneSettings({ settings, onSave }: Props) {
+  const m = useMessages();
+  const t = m.microphone;
   const [devices, setDevices] = useState<InputDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const chosen = settings.audio.inputDevice;
@@ -34,14 +37,14 @@ export function MicrophoneSettings({ settings, onSave }: Props) {
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <label htmlFor="mic" className="text-sm font-medium">
-          Microphone
+          {t.label}
         </label>
         <button
           type="button"
           onClick={() => void load()}
           className="text-xs text-indigo-600 hover:underline"
         >
-          Refresh
+          {m.common.refresh}
         </button>
       </div>
       {error ? (
@@ -49,7 +52,7 @@ export function MicrophoneSettings({ settings, onSave }: Props) {
           {error}
         </p>
       ) : devices === null ? (
-        <p className="text-sm text-slate-500">Loading microphones…</p>
+        <p className="text-sm text-slate-500">{t.loading}</p>
       ) : (
         <select
           id="mic"
@@ -57,24 +60,17 @@ export function MicrophoneSettings({ settings, onSave }: Props) {
           onChange={(e) => void onSave({ ...settings.audio, inputDevice: e.target.value || null })}
           className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
         >
-          <option value="">System default{systemDefault ? ` (${systemDefault.name})` : ""}</option>
+          <option value="">{t.systemDefault(systemDefault?.name ?? null)}</option>
           {devices.map((d) => (
             <option key={d.id} value={d.id}>
               {d.name}
-              {d.bluetooth ? " · Bluetooth" : ""}
+              {d.bluetooth ? t.bluetooth : ""}
             </option>
           ))}
-          {missing && <option value={chosen}>Disconnected mic (using the default)</option>}
+          {missing && <option value={chosen}>{t.disconnected}</option>}
         </select>
       )}
-      {active?.bluetooth && (
-        <p className="text-xs text-slate-500">
-          Bluetooth mics lower the headset's sound quality while they're on. In hands-free mode
-          Yappa keeps this mic on for the whole conversation, so the sound doesn't switch back and
-          forth each turn. For the best tutor voice, pick your computer's built-in mic and keep the
-          headphones for listening.
-        </p>
-      )}
+      {active?.bluetooth && <p className="text-xs text-slate-500">{t.bluetoothNote}</p>}
     </div>
   );
 }

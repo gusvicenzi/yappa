@@ -221,7 +221,7 @@ Goal: a new learner sees how to talk, replay, translate and read feedback before
 Goal: a learner can use Yappa in Brazilian Portuguese, not only English. The tutor, saved corrections and summaries don't change. Adding Spanish, Italian or German later means one message file plus catalog entries, with no component changes.
 
 - [x] **M15.1** `ui.language` setting ("system", "en", "pt-BR"; no migration), the computer's language from Rust (`sys-locale`, `get_system_language`), and `src/i18n/` with one typed message file per language.
-- [ ] **M15.2** Setup, tutorial and Settings in both languages, with an "Interface language" picker in setup and Settings → General. Language names come from `Intl.DisplayNames`.
+- [x] **M15.2** Setup, tutorial and Settings in both languages, with an "Interface language" picker in setup and Settings → General. Language names come from `Intl.DisplayNames`, and preset names and descriptions from the message files.
 - [ ] **M15.3** Every other screen, dates and numbers in the interface language, and an ESLint rule against text written directly in JSX.
 - [ ] **M15.4** Errors the learner can fix come from Rust as a code plus values (`AppError::User`), and the frontend writes the sentence.
 - [ ] **M15.5** Model, preset and starter mistake descriptions from a per-language catalog (`src/i18n/catalog/`), checked by a Rust test.

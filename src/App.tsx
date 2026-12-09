@@ -338,6 +338,7 @@ function App() {
           settings={settings}
           profile={profile}
           supported={supported}
+          onSettingsChange={setSettings}
           onDone={(s, p) => {
             setSettings(s);
             if (!s.setup.tutorialSeen) setTutorial("first");

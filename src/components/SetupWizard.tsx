@@ -15,7 +15,9 @@ import {
   type SupportedLanguage,
   type TtsInfo,
 } from "../lib/ipc";
-import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES, supportsLanguage } from "../lib/languages";
+import { useMessages, type UiLanguagePref } from "../i18n";
+import { languageView, nativeLanguageOptions, supportsLanguage } from "../lib/languages";
+import { InterfaceLanguagePicker } from "./InterfaceLanguagePicker";
 import { Flag } from "./flags/Flag";
 import { SpeechModelPicker } from "./SpeechModelPicker";
 
@@ -29,6 +31,8 @@ interface Props {
    * and, when the language step was saved, the updated profile.
    */
   onDone: (s: Settings, p: Profile | null) => void;
+  /** Saved before the wizard ends (the interface language). */
+  onSettingsChange: (s: Settings) => void;
 }
 
 /** "I'm not sure" in the level picker; saved as A2. */
@@ -37,17 +41,14 @@ const UNSURE_LEVEL: CefrLevel = "A2";
 type LevelPick = CefrLevel | typeof UNSURE;
 
 type Step = 1 | 2 | 3;
-const STEP_TITLES: Record<Step, string> = {
-  1: "What do you want to practice?",
-  2: "Welcome to Yappa",
-  3: "Choose your models",
-};
 
 /**
  * First run: the languages to practice, a hardware check with a preset, then
  * the tutor and speech models, with what each chosen language will use.
  */
-export function SetupWizard({ settings, profile, supported, onDone }: Props) {
+export function SetupWizard({ settings, profile, supported, onDone, onSettingsChange }: Props) {
+  const m = useMessages();
+  const t = m.wizard;
   const [check, setCheck] = useState<HardwareCheck | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +111,15 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
     setPicked((list) => list.map((l) => (l.code === code ? { ...l, level } : l)));
   }
 
+  async function saveInterfaceLanguage(language: UiLanguagePref) {
+    setError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, ui: { language } }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
   async function finish(skip: boolean) {
     setSaving(true);
     setError(null);
@@ -138,6 +148,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
   }
 
   const preset = check?.presets.find((p) => p.id === presetId) ?? null;
+  const presetName = preset ? m.presets[preset.id].name : "";
   const canGoOn = step === 1 ? picked.length > 0 : !!preset;
 
   return (
@@ -150,12 +161,19 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
       >
         <div>
           <p className="text-xs font-medium tracking-wide text-indigo-700 uppercase">
-            Setup · step {step} of 3
+            {t.stepOf(step, 3)}
           </p>
           <h2 id="setup-title" className="text-lg font-semibold">
-            {STEP_TITLES[step]}
+            {t.stepTitles[step]}
           </h2>
         </div>
+
+        {step === 1 && (
+          <InterfaceLanguagePicker
+            value={settings.ui.language}
+            onChange={(l) => void saveInterfaceLanguage(l)}
+          />
+        )}
 
         {step === 1 && (
           <LanguageStep
@@ -170,18 +188,15 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
 
         {step === 2 && (
           <>
-            <p className="text-sm text-slate-600">
-              Everything runs on your computer, so the right setup depends on it. Here's what we
-              found:
-            </p>
+            <p className="text-sm text-slate-600">{t.hardwareIntro}</p>
             {check ? (
               <HardwareSummary check={check} />
             ) : (
-              !error && <p className="text-sm text-slate-500">Checking your computer…</p>
+              !error && <p className="text-sm text-slate-500">{t.checking}</p>
             )}
             {check && (
               <fieldset className="space-y-2">
-                <legend className="mb-2 text-sm font-medium">Setup</legend>
+                <legend className="mb-2 text-sm font-medium">{t.setupLegend}</legend>
                 {check.presets.map((p) => (
                   <label
                     key={p.id}
@@ -199,13 +214,15 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                       className="mt-1 accent-indigo-600"
                     />
                     <span>
-                      <span className="font-medium">{p.name}</span>
+                      <span className="font-medium">{m.presets[p.id].name}</span>
                       {p.id === check.recommended && (
                         <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-800">
-                          Recommended
+                          {t.recommended}
                         </span>
                       )}
-                      <span className="block text-xs text-slate-600">{p.description}</span>
+                      <span className="block text-xs text-slate-600">
+                        {m.presets[p.id].description}
+                      </span>
                     </span>
                   </label>
                 ))}
@@ -217,7 +234,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
         {step === 3 && preset && check && (
           <>
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">Tutor model</h3>
+              <h3 className="text-sm font-medium">{t.tutorModel}</h3>
               {models.length > 0 ? (
                 <>
                   <select
@@ -225,39 +242,27 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                     onChange={(e) => setLlm(e.target.value || null)}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="">Choose a model…</option>
+                    <option value="">{t.chooseModel}</option>
                     {models.map((m) => (
                       <option key={m.name} value={m.name}>
                         {m.name}
                         {m.parameterSize ? ` (${m.parameterSize})` : ""}
-                        {m.name === preset.suggestedLlm ? " · suggested" : ""}
+                        {m.name === preset.suggestedLlm ? t.suggested : ""}
                       </option>
                     ))}
                   </select>
                   {!preset.suggestedLlm && (
                     <p className="text-xs text-amber-700">
-                      None of your models fit the {preset.name} setup. Install one with about{" "}
-                      {Math.floor(preset.llmMaxBillions)}B parameters or fewer from
-                      ollama.com/library, or pick one above anyway.
+                      {t.noModelFits(presetName, Math.floor(preset.llmMaxBillions))}
                     </p>
                   )}
                 </>
               ) : (
                 <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <p>{check.llmError ? t.ollamaUnreachable : t.noChatModels}</p>
+                  {check.llmError && <p>{t.remoteOllama}</p>}
                   <p>
-                    {check.llmError
-                      ? "Yappa can't reach Ollama, which runs the tutor. Open the Ollama app, then retry."
-                      : "Ollama has no chat models yet."}
-                  </p>
-                  {check.llmError && (
-                    <p>
-                      Is Ollama on another computer? Finish setup, then enter its address in
-                      Settings → Models → Advanced.
-                    </p>
-                  )}
-                  <p>
-                    Install a chat model with about {Math.floor(preset.llmMaxBillions)}B parameters
-                    or fewer from ollama.com/library, for example:
+                    {t.installModel(Math.floor(preset.llmMaxBillions))}
                     <code className="mt-1 block rounded bg-white/70 px-2 py-1 font-mono text-xs select-all">
                       ollama pull &lt;model&gt;
                     </code>
@@ -267,18 +272,15 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                     onClick={() => void retry()}
                     className="rounded-md border border-amber-300 bg-white px-3 py-1 text-sm hover:bg-amber-100"
                   >
-                    Retry
+                    {m.common.retry}
                   </button>
                 </div>
               )}
             </section>
 
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">Speech recognition</h3>
-              <p className="text-xs text-slate-600">
-                The {preset.name} setup uses the highlighted model. You can download it now or later
-                in Settings.
-              </p>
+              <h3 className="text-sm font-medium">{t.speechRecognition}</h3>
+              <p className="text-xs text-slate-600">{t.presetUsesModel(presetName)}</p>
               <SpeechModelPicker selected={whisper} onSelect={setWhisper} />
             </section>
 
@@ -302,7 +304,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
             disabled={saving}
             className="rounded-md px-3 py-2 text-sm text-slate-600 hover:bg-slate-100"
           >
-            Skip setup
+            {t.skip}
           </button>
           <div className="flex gap-2">
             {step > 1 && (
@@ -311,7 +313,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                 onClick={() => setStep((s) => (s - 1) as Step)}
                 className="rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
               >
-                Back
+                {m.common.back}
               </button>
             )}
             {step < 3 ? (
@@ -321,7 +323,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                 disabled={!canGoOn}
                 className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
               >
-                Next
+                {m.common.next}
               </button>
             ) : (
               <button
@@ -330,7 +332,7 @@ export function SetupWizard({ settings, profile, supported, onDone }: Props) {
                 disabled={saving}
                 className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
               >
-                {llm ? "Start practicing" : "Finish"}
+                {llm ? t.start : t.finish}
               </button>
             )}
           </div>
@@ -356,14 +358,14 @@ function LanguageStep({
   onLevel: (code: string, level: LevelPick) => void;
   onNative: (code: string) => void;
 }) {
+  const m = useMessages();
+  const t = m.wizard;
   return (
     <>
-      <p className="text-sm text-slate-600">
-        Pick one or more. Each language gets its own conversations, level and progress, and you can
-        add more later.
-      </p>
+      <p className="text-sm text-slate-600">{t.pickIntro}</p>
       <div className="grid grid-cols-2 gap-2">
-        {supported.map((l) => {
+        {supported.map((pack) => {
+          const l = languageView(supported, pack.code);
           const selected = picked.some((p) => p.code === l.code);
           return (
             <button
@@ -389,24 +391,24 @@ function LanguageStep({
 
       {picked.length > 0 && (
         <div className="space-y-2">
-          <p className="text-sm font-medium">Your level</p>
+          <p className="text-sm font-medium">{t.yourLevel}</p>
           {picked.map((p) => {
-            const lang = supported.find((s) => s.code === p.code);
+            const lang = languageView(supported, p.code);
             return (
               <label key={p.code} className="flex items-center justify-between gap-3 text-sm">
                 <span className="flex items-center gap-2">
-                  <Flag flag={lang?.flag ?? ""} code={p.code} className="h-4" />
-                  {lang?.name ?? p.code}
+                  <Flag flag={lang.flag} code={p.code} className="h-4" />
+                  {lang.name}
                 </span>
                 <select
                   value={p.level}
                   onChange={(e) => onLevel(p.code, e.target.value as LevelPick)}
                   className="rounded-md border border-slate-300 px-2 py-1 text-sm"
                 >
-                  <option value={UNSURE}>I'm not sure (start at A2)</option>
+                  <option value={UNSURE}>{t.unsure}</option>
                   {CEFR_LEVELS.map((c) => (
                     <option key={c} value={c}>
-                      {CEFR_DESCRIPTIONS[c]}
+                      {m.common.levels[c]}
                     </option>
                   ))}
                 </select>
@@ -417,21 +419,19 @@ function LanguageStep({
       )}
 
       <label className="block space-y-1 text-sm">
-        <span className="font-medium">Your native language</span>
+        <span className="font-medium">{t.nativeLanguage}</span>
         <select
           value={nativeLang}
           onChange={(e) => onNative(e.target.value)}
           className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
         >
-          {NATIVE_LANGUAGES.map((l) => (
+          {nativeLanguageOptions(m.common.preferNotToSay).map((l) => (
             <option key={l.code} value={l.code}>
               {l.name}
             </option>
           ))}
         </select>
-        <span className="block text-xs text-slate-500">
-          At beginner levels, corrections are explained in it.
-        </span>
+        <span className="block text-xs text-slate-500">{t.nativeHint}</span>
       </label>
     </>
   );
@@ -453,6 +453,7 @@ function LanguageReadiness({
   preset: PresetOption;
   settings: Settings;
 }) {
+  const t = useMessages().wizard;
   const [catalog, setCatalog] = useState<ModelStatus[]>([]);
   const [voices, setVoices] = useState<Record<string, TtsInfo | string>>({});
   const codes = languages.map((l) => l.code).join(",");
@@ -477,7 +478,7 @@ function LanguageReadiness({
 
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-medium">Your languages</h3>
+      <h3 className="text-sm font-medium">{t.yourLanguages}</h3>
       <ul className="space-y-2">
         {languages.map((l) => {
           const global = catalog.find((m) => m.id === whisper);
@@ -489,15 +490,12 @@ function LanguageReadiness({
             <li key={l.code} className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-700">
               <p className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-900">
                 <Flag flag={l.flag} code={l.code} className="h-4" />
-                {l.name}
+                {languageView(languages, l.code).name}
               </p>
               <p>
-                Speech recognition: {model?.name ?? modelId}
+                {t.speechModel(model?.name ?? modelId)}
                 {model && !model.installed && (
-                  <span className="text-slate-500">
-                    {" "}
-                    · not downloaded yet (Settings → Speech recognition)
-                  </span>
+                  <span className="text-slate-500">{t.notDownloaded}</span>
                 )}
                 {model?.installed && " ✓"}
               </p>
@@ -511,22 +509,19 @@ function LanguageReadiness({
 }
 
 function VoiceStatus({ info, voiceId }: { info: TtsInfo | string | undefined; voiceId?: string }) {
-  if (info === undefined) return <p className="text-slate-500">Voice: checking…</p>;
+  const t = useMessages().wizard;
+  if (info === undefined) return <p className="text-slate-500">{t.voiceChecking}</p>;
   if (typeof info === "string" || info.error) {
-    const why = typeof info === "string" ? info : info.error;
-    return <p className="text-amber-800">Voice: {why}</p>;
+    const why = typeof info === "string" ? info : (info.error ?? "");
+    return <p className="text-amber-800">{t.voice(why)}</p>;
   }
   const engine = info.engines.find((e) => e.id === info.engine)?.name ?? info.engine;
   const voice = info.voices.find((v) => v.id === voiceId) ?? info.voices[0];
-  return (
-    <p>
-      Voice: {engine}
-      {voice ? ` · ${voice.name}` : ""} ✓
-    </p>
-  );
+  return <p>{t.voice(`${engine}${voice ? ` · ${voice.name}` : ""} ✓`)}</p>;
 }
 
 function HardwareSummary({ check }: { check: HardwareCheck }) {
+  const t = useMessages().wizard;
   const hw = check.hardware;
   const gb = Math.round(hw.totalMemoryBytes / 1024 ** 3);
   const cores = hw.physicalCores ?? hw.logicalCores;
@@ -534,14 +529,10 @@ function HardwareSummary({ check }: { check: HardwareCheck }) {
     <div className="rounded-md bg-slate-50 px-3 py-2 text-sm">
       <p className="font-medium">{hw.chip || hw.arch}</p>
       <p className="text-slate-600">
-        {gb} GB memory · {cores} cores
-        {hw.gpuSpeech ? " · speech runs on the GPU" : ""}
+        {t.hardware(gb, cores)}
+        {hw.gpuSpeech ? t.gpuSpeech : ""}
       </p>
-      {!hw.gpuSpeech && (
-        <p className="mt-1 text-xs text-slate-500">
-          Speech recognition runs on the processor here, so we suggest a lighter setup.
-        </p>
-      )}
+      {!hw.gpuSpeech && <p className="mt-1 text-xs text-slate-500">{t.cpuSpeech}</p>}
     </div>
   );
 }
