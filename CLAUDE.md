@@ -54,6 +54,7 @@ yarn tauri build        # release bundle
 7. **Dead code:** don't add crate-wide `#![allow(dead_code)]`. Engine modules that are defined ahead of use carry a labeled `#[allow(dead_code)]` in `lib.rs`; remove it when the engine is wired in.
 8. **Threading:** `cpal` and `rodio` streams are not `Send`, so each lives on a dedicated thread controlled via channels. Whisper inference runs in `spawn_blocking`.
 9. **Multi-language:** every learner-facing row has `target_lang`. Language-specific behavior goes in `tutor/language.rs` (`LanguagePack`), never hard-coded "English" in logic.
+10. **Interface text** goes in `src/i18n/` (`en.tsx` defines the `Messages` type, `pt-BR.tsx` must match), read with `useMessages()` in components or `messages()` elsewhere. Never write text in JSX (`yarn lint` flags it). Errors the learner can fix are `UserError` variants in `error.rs`, sent as a code the UI translates in `errors.codes`. Text that comes from Rust (model descriptions, starter mistakes) gets an entry in `src/i18n/catalog/*.json`; a Rust test checks they are complete. The tutor's prompts and replies are not interface text.
 
 ## Layout
 

@@ -37,6 +37,8 @@ Sample data: a Brazilian learner practicing English, Spanish and Italian.
 
 Each language has its own conversations, level and progress. Pick them in the first-run wizard, or with **+ Add a language** in the sidebar.
 
+**Interface language:** Yappa's own screens are in English or Brazilian Portuguese. It follows your computer's language until you pick one in setup or in **Settings → General → Interface language**. This is separate from your native language, which decides how corrections and translations are explained.
+
 After setup, a short tutorial shows how to talk, replay, translate and read your feedback. See it again in **Settings → General → Show tutorial**.
 
 **Better voices (macOS):** System Settings → Accessibility → Spoken Content → System voice → Manage Voices… and download an "Enhanced" or "Premium" voice for each language you practice. Yappa picks the best installed one; you can change it in Settings → Languages. On Windows, only English is spoken for now; other languages show replies as text.
@@ -100,7 +102,17 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ### Regenerating the screenshots
 
-`/showcase.html` runs the real UI against fake data (`src/showcase/`), so it needs no Ollama, models or microphone. With `yarn dev` running, open <http://localhost:1420/showcase.html> (add `?screen=wizard` for the first-run setup, or `?screen=tutorial` for the tutorial). The images in `docs/screenshots/` were captured from it at 1280×800, 2× scale.
+`/showcase.html` runs the real UI against fake data (`src/showcase/`), so it needs no Ollama, models or microphone. With `yarn dev` running, open <http://localhost:1420/showcase.html> (add `?screen=wizard` for the first-run setup, or `?screen=tutorial` for the tutorial, and `lang=pt-BR` for the interface in Portuguese, e.g. `?screen=wizard&lang=pt-BR`). The images in `docs/screenshots/` were captured from it at 1280×800, 2× scale.
+
+### Translating the interface
+
+Interface text lives in `src/i18n/`, never in components (`yarn lint` flags text written directly in JSX). To add a language, for example Spanish:
+
+1. Copy `src/i18n/pt-BR.tsx` to `es.tsx` and translate it. It is typed as `Messages`, so `yarn typecheck` lists anything missing.
+2. Copy `src/i18n/catalog/pt-BR.json` to `es.json` (model descriptions, license summaries, starter mistakes), import it in `src/i18n/catalog.ts`, and add it to the `catalogs` list of the `every_catalog_has_every_rust_text` test in `src-tauri/src/locale.rs`.
+3. Add the language to `UiLanguage`, `UI_LANGUAGES` and `resolveUiLanguage` in `src/i18n/index.ts`, to `UiLanguage`, `UiLanguagePref` and `from_locales` in Rust (`locale.rs`, `settings.rs`), and the menu labels in `menu.rs`.
+4. Add `src-tauri/locales/es.lproj/InfoPlist.strings` (the macOS permission prompts), list it under `bundle.macOS.files` in `tauri.conf.json`, and add `es` to `CFBundleLocalizations` in `Info.plist`.
+5. Check every screen in `/showcase.html?lang=es`, at the window's minimum size too.
 
 ## License
 
