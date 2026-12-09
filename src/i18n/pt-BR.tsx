@@ -4,6 +4,64 @@
 import type { Messages } from "./en";
 
 export const ptBR: Messages = {
+  errors: {
+    other: (detail) => `Algo deu errado: ${detail}`,
+    codes: {
+      ollamaNotRunning: ({ url }) =>
+        `O Ollama não está rodando em ${url}. Abra o app do Ollama ou rode \`ollama serve\`.`,
+      ollamaUnreachable: ({ url, localNetwork }) =>
+        `Não foi possível acessar o Ollama em ${url}. Confira o endereço em Configurações → Modelos → Avançado, e se o Ollama naquele computador aceita conexões de rede (OLLAMA_HOST=0.0.0.0).${
+          localNetwork
+            ? " Permita também o Yappa em Ajustes do Sistema → Privacidade e Segurança → Rede Local."
+            : ""
+        }`,
+      ollamaAddress: ({ problem }) =>
+        `Endereço do Ollama: ${
+          {
+            format: "use um IP ou nome e uma porta, como 192.168.1.50:11434",
+            scheme: "ele precisa começar com http:// ou https://",
+            credentials: "remova o nome de usuário e a senha",
+            query: "remova tudo a partir do ? ou #",
+            port: "ele não pode ter uma porta",
+          }[problem]
+        }`,
+      noTutorModel: () => "Escolha um modelo em Configurações primeiro.",
+      emptyReply: () => "O modelo devolveu uma resposta vazia.",
+      speechModelMissing: ({ language, model }) =>
+        `Para falar em ${language}, baixe o modelo de fala "${model}" em Configurações → Reconhecimento de fala.`,
+      speechModelNotDownloaded: ({ model }) =>
+        `O modelo de fala "${model}" ainda não foi baixado. Baixe em Configurações.`,
+      vadModelMissing: () =>
+        "Baixe o modelo de detecção de voz em Configurações para usar o modo mãos livres.",
+      voiceEngineUnavailable: ({ language, engine }) =>
+        `Ainda não há voz para ${language}: o mecanismo de voz "${engine}" não está disponível. As respostas aparecem como texto.`,
+      voiceEngineOtherLanguages: ({ language, engine }) =>
+        `Ainda não há voz para ${language}: ${engine} só fala outros idiomas. As respostas aparecem como texto.`,
+      phononModelMissing: ({ model, nonCommercial }) =>
+        `O modelo de fala "${model}" não está instalado no Ollama. Rode \`ollama pull ${model}\`.${
+          nonCommercial ? " A licença dele (CC BY-NC 4.0) só permite uso não comercial." : ""
+        }`,
+      googleKeyMissing: () =>
+        "Adicione uma chave de API do Google Cloud em Configurações → Modelos para usar as vozes do Google.",
+      googleKeyRejected: () =>
+        "O Google recusou a chave de API. Confira a chave em Configurações → Modelos.",
+      googleApiDisabled: () =>
+        "A Cloud Text-to-Speech API não está ativada no projeto do Google Cloud desta chave. Ative no console do Google Cloud (APIs e serviços → Biblioteca).",
+      googleQuota: () => "A cota desta chave no Google acabou. Tente de novo mais tarde.",
+      googleOffline: () =>
+        "Não foi possível acessar o Google Cloud. Confira sua conexão com a internet.",
+      googleNoVoice: ({ language }) =>
+        `O Google ainda não tem uma voz em ${language} para o Yappa.`,
+      microphoneNotFound: () => "Nenhum microfone encontrado.",
+      microphoneFailed: ({ detail }) => `Não foi possível abrir o microfone: ${detail}`,
+      downloadFailed: ({ detail }) => `O download falhou: ${detail}`,
+      downloadCorrupted: () => "O arquivo baixado está corrompido. Tente de novo.",
+      translationNeedsNativeLanguage: () =>
+        "Escolha um idioma nativo diferente do que você pratica para ver traduções.",
+      translationTimeout: () => "A tradução demorou demais e foi interrompida.",
+      translationFailed: () => "O modelo não conseguiu traduzir.",
+    },
+  },
   common: {
     back: "Voltar",
     next: "Próximo",

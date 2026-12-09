@@ -13,7 +13,7 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::io::StreamReader;
 
 use super::{ChatDelta, ChatMessage, ChatRequest, ChatStream, LlmProvider, ModelInfo};
-use crate::error::{AppError, AppResult};
+use crate::error::{AddressProblem, AppError, AppResult, UserError};
 
 pub const ID: &str = "ollama";
 
@@ -36,29 +36,28 @@ pub fn normalize_url(input: &str) -> AppResult<String> {
     if input.is_empty() {
         return Ok(DEFAULT_URL.into());
     }
-    let invalid = |why: &str| AppError::Invalid(format!("Ollama address: {why}"));
+    let invalid = |problem| AppError::from(UserError::OllamaAddress { problem });
     let has_scheme = input.contains("://");
     let full = if has_scheme {
         input.to_string()
     } else {
         format!("http://{input}")
     };
-    let mut url = reqwest::Url::parse(&full)
-        .map_err(|_| invalid("use an IP or name and a port, like 192.168.1.50:11434"))?;
+    let mut url = reqwest::Url::parse(&full).map_err(|_| invalid(AddressProblem::Format))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(invalid("it must start with http:// or https://"));
+        return Err(invalid(AddressProblem::Scheme));
     }
     // Settings are stored in plain text, so no secrets in here.
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(invalid("remove the user name and password"));
+        return Err(invalid(AddressProblem::Credentials));
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return Err(invalid("remove everything from the ? or # on"));
+        return Err(invalid(AddressProblem::Query));
     }
     // `url.port()` is also `None` for an explicit ":80", so check the text.
     if !has_scheme && !has_port(input) {
         url.set_port(Some(DEFAULT_PORT))
-            .map_err(|()| invalid("it can't have a port"))?;
+            .map_err(|()| invalid(AddressProblem::Port))?;
     }
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
@@ -75,27 +74,22 @@ fn has_port(address: &str) -> bool {
 
 /// Why a connection to `base_url` failed, with what to try. Shared with
 /// `OllamaTts`.
-pub(crate) fn unreachable_message(base_url: &str) -> String {
+pub(crate) fn unreachable_error(base_url: &str) -> AppError {
     let local = reqwest::Url::parse(base_url).is_ok_and(|url| {
         matches!(
             url.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0")
         )
     });
+    let url = base_url.to_string();
     if local {
-        return format!(
-            "Ollama isn't running at {base_url}. Open the Ollama app or run `ollama serve`."
-        );
+        return UserError::OllamaNotRunning { url }.into();
     }
-    let mut message = format!(
-        "Can't reach Ollama at {base_url}. Check the address in Settings → Models → Advanced, \
-         and that Ollama on that computer accepts network connections (OLLAMA_HOST=0.0.0.0)."
-    );
-    if cfg!(target_os = "macos") {
-        message
-            .push_str(" Also allow Yappa in System Settings → Privacy & Security → Local Network.");
+    UserError::OllamaUnreachable {
+        url,
+        local_network: cfg!(target_os = "macos"),
     }
-    message
+    .into()
 }
 
 pub struct OllamaProvider {
@@ -126,7 +120,7 @@ impl OllamaProvider {
     /// simply that Ollama isn't running, or a wrong address).
     fn transport_err(&self, e: reqwest::Error) -> AppError {
         if e.is_connect() {
-            engine_err(unreachable_message(&self.base_url))
+            unreachable_error(&self.base_url)
         } else if e.is_timeout() {
             engine_err(format!("request to Ollama timed out: {e}"))
         } else {
@@ -525,8 +519,12 @@ mod tests {
 
     #[test]
     fn unreachable_message_fits_the_address() {
-        assert!(unreachable_message(DEFAULT_URL).contains("isn't running"));
-        let remote = unreachable_message("http://192.168.1.50:11434");
+        assert!(
+            unreachable_error(DEFAULT_URL)
+                .to_string()
+                .contains("isn't running")
+        );
+        let remote = unreachable_error("http://192.168.1.50:11434").to_string();
         assert!(remote.contains("OLLAMA_HOST"), "{remote}");
     }
 

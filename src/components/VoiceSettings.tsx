@@ -204,7 +204,7 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
                 {!info ? (
                   <p className="text-xs text-slate-500">{t.loading}</p>
                 ) : (
-                  info.error && <p className="text-xs text-amber-700">{info.error}</p>
+                  info.error && <p className="text-xs text-amber-700">{errorMessage(info.error)}</p>
                 )}
               </div>
             );

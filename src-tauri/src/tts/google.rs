@@ -18,7 +18,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 
 use super::{AudioClip, TtsCapabilities, TtsEngine, TtsOptions, Voice};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::secrets;
 use crate::tutor::language::{self, LanguagePack};
 
@@ -83,11 +83,7 @@ impl GoogleTts {
                     .map_err(|e| tts_err(e.to_string()))??
             }
         };
-        key.ok_or_else(|| {
-            AppError::Invalid(
-                "Add a Google Cloud API key in Settings → Models to use Google voices.".into(),
-            )
-        })
+        key.ok_or_else(|| UserError::GoogleKeyMissing.into())
     }
 
     /// Voices for `pack`, from the cache or the API.
@@ -233,19 +229,13 @@ fn api_error(status: u16, body: &str) -> AppError {
         .unwrap_or("");
     let lower = message.to_lowercase();
     if lower.contains("api key not valid") || lower.contains("api_key_invalid") {
-        return AppError::Invalid(
-            "Google rejected the API key. Check it in Settings → Models.".into(),
-        );
+        return UserError::GoogleKeyRejected.into();
     }
     if lower.contains("has not been used") || lower.contains("is disabled") {
-        return AppError::Invalid(
-            "The Cloud Text-to-Speech API isn't enabled for this key's Google Cloud project. \
-             Enable it in the Google Cloud console (APIs & Services → Library)."
-                .into(),
-        );
+        return UserError::GoogleApiDisabled.into();
     }
     if status == 429 || code == "RESOURCE_EXHAUSTED" {
-        return tts_err("Google's quota for this key is used up. Try again later.");
+        return UserError::GoogleQuota.into();
     }
     if status == 403 {
         return AppError::Invalid(format!(
@@ -258,7 +248,7 @@ fn api_error(status: u16, body: &str) -> AppError {
 
 fn transport_err(e: reqwest::Error) -> AppError {
     if e.is_connect() || e.is_timeout() {
-        tts_err("Couldn't reach Google Cloud. Check your internet connection.")
+        UserError::GoogleOffline.into()
     } else {
         tts_err(format!("speech request failed: {e}"))
     }
@@ -311,8 +301,8 @@ impl TtsEngine for GoogleTts {
             .as_deref()
             .and_then(|id| voices.iter().find(|v| v.id == id))
             .or_else(|| voices.first())
-            .ok_or_else(|| {
-                AppError::Invalid(format!("Google has no {} voice for Yappa yet.", pack.name))
+            .ok_or_else(|| UserError::GoogleNoVoice {
+                language: pack.code.into(),
             })?;
         let (locale, _, _) = parse_name(&voice.id).expect("listed voices parse");
         let body = serde_json::json!({

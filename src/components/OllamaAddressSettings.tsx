@@ -84,7 +84,9 @@ export function OllamaAddressSettings({ settings, onSaved }: Props) {
       <div role="status" className="text-sm">
         {status?.reachable && <p className="text-emerald-700">{t.connected(status.modelCount)}</p>}
         {status && !status.reachable && (
-          <p className="text-amber-800">{t.noAnswer(status.error ?? "")}</p>
+          <p className="text-amber-800">
+            {t.noAnswer(status.error ? errorMessage(status.error) : "")}
+          </p>
         )}
         {error && <p className="text-red-700">{error}</p>}
       </div>

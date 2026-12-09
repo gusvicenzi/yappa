@@ -16,7 +16,7 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Sample, SampleFormat, SizedSample};
 
 use super::devices;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 
 /// Hard cap on one push-to-talk recording. Longer audio is dropped (and
 /// Whisper works best on short utterances anyway).
@@ -297,9 +297,7 @@ fn open_input(options: StreamOptions) -> AppResult<OpenStream> {
         SampleFormat::U16 => build::<u16>(&device, config.into(), sink),
         other => Err(audio_err(format!("unsupported sample format {other}"))),
     }?;
-    stream
-        .play()
-        .map_err(|e| audio_err(format!("could not start the microphone: {e}")))?;
+    stream.play().map_err(|e| mic_failed(&e))?;
     Ok(OpenStream {
         stream,
         sample_rate,
@@ -422,7 +420,15 @@ where
             |e| tracing::warn!(error = %e, "microphone stream error"),
             None,
         )
-        .map_err(|e| audio_err(format!("could not open the microphone: {e}")))
+        .map_err(|e| mic_failed(&e))
+}
+
+/// The mic exists but won't open or start (in use, no permission…).
+fn mic_failed(e: &dyn std::fmt::Display) -> AppError {
+    UserError::MicrophoneFailed {
+        detail: e.to_string(),
+    }
+    .into()
 }
 
 /// Average interleaved channels into mono f32.

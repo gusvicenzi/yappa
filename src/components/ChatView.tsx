@@ -8,7 +8,14 @@ import {
   type KeyboardEvent,
 } from "react";
 import { messages as currentMessages, useMessages } from "../i18n";
-import { api, errorMessage, type Message, type TurnEvent, type VadState } from "../lib/ipc";
+import {
+  api,
+  errorMessage,
+  type AppError,
+  type Message,
+  type TurnEvent,
+  type VadState,
+} from "../lib/ipc";
 import { toast } from "../lib/toast";
 import { cachedTranslation, fetchTranslation, type WordRange } from "../lib/translations";
 import { CorrectionsPanel } from "./CorrectionsPanel";
@@ -133,8 +140,8 @@ export function ChatView({
     const offState = listen<{ playing: boolean }>("tts://state", (e) =>
       setSpeaking(e.payload.playing),
     );
-    const offError = listen<{ message: string }>("tts://error", (e) =>
-      toast.error(currentMessages().chat.voiceUnavailable(e.payload.message)),
+    const offError = listen<AppError>("tts://error", (e) =>
+      toast.error(currentMessages().chat.voiceUnavailable(errorMessage(e.payload))),
     );
     return () => {
       void offState.then((off) => off());

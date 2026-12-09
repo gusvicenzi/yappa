@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use serde::Serialize;
 
 use super::{AudioClip, TtsCapabilities, TtsEngine, TtsOptions, Voice};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::tutor::language;
 
 pub const ID: &str = "ollama";
@@ -53,7 +53,7 @@ impl OllamaTts {
 
     fn transport_err(&self, e: reqwest::Error) -> AppError {
         if e.is_connect() {
-            tts_err(crate::llm::ollama::unreachable_message(&self.base_url))
+            crate::llm::ollama::unreachable_error(&self.base_url)
         } else {
             tts_err(format!("speech request failed: {e}"))
         }
@@ -210,17 +210,13 @@ impl TtsEngine for OllamaTts {
 }
 
 fn model_missing(model: &str) -> AppError {
-    let license = if language::SUPPORTED
-        .iter()
-        .any(|p| p.phonon_model == Some(model))
-    {
-        " Its license (CC BY-NC 4.0) allows non-commercial use only."
-    } else {
-        ""
-    };
-    AppError::Invalid(format!(
-        "The speech model '{model}' isn't installed in Ollama. Run `ollama pull {model}`.{license}"
-    ))
+    UserError::PhononModelMissing {
+        model: model.to_string(),
+        non_commercial: language::SUPPORTED
+            .iter()
+            .any(|p| p.phonon_model == Some(model)),
+    }
+    .into()
 }
 
 fn tts_err(message: impl Into<String>) -> AppError {

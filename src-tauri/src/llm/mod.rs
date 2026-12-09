@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ErrorPayload};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -87,8 +87,8 @@ pub struct LlmStatus {
     pub reachable: bool,
     /// Chat models the provider offers (0 when unreachable).
     pub model_count: usize,
-    /// Friendly reason when unreachable, e.g. "Ollama isn't running at …".
-    pub error: Option<String>,
+    /// Why it's unreachable, e.g. Ollama isn't running at that address.
+    pub error: Option<ErrorPayload>,
 }
 
 /// Probe the provider by listing its models. Any failure counts as
@@ -109,10 +109,13 @@ pub async fn check_status(llm: &dyn LlmProvider) -> LlmStatus {
             provider,
             reachable: false,
             model_count: 0,
-            error: Some(match e {
+            error: Some({
+                let mut payload = ErrorPayload::from(&e);
                 // Show the provider's own message, without the "engine:" prefix.
-                AppError::Engine { message, .. } => message,
-                other => other.to_string(),
+                if let AppError::Engine { message, .. } = e {
+                    payload.message = message;
+                }
+                payload
             }),
         },
     }
@@ -140,6 +143,6 @@ mod tests {
         let status = check_status(&p).await;
         assert!(!status.reachable);
         assert_eq!(status.provider, "ollama");
-        assert!(status.error.unwrap().contains("isn't running"));
+        assert!(status.error.unwrap().message.contains("isn't running"));
     }
 }

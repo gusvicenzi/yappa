@@ -2,22 +2,75 @@
 // Keep these types in sync with the Rust structs (serde camelCase).
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { UiLanguage, UiLanguagePref } from "../i18n";
+import { languageName, messages, type UiLanguage, type UiLanguagePref } from "../i18n";
 
-/** Error shape for every rejected command (Rust `AppError`). */
-export interface AppError {
+/**
+ * A problem the learner can fix (Rust `error::UserError`). The UI writes the
+ * sentence from `code` and `params` in the interface language; language
+ * params are codes ("pt-BR").
+ */
+export type UserError =
+  | { code: "ollamaNotRunning"; params: { url: string } }
+  | { code: "ollamaUnreachable"; params: { url: string; localNetwork: boolean } }
+  | {
+      code: "ollamaAddress";
+      params: { problem: "format" | "scheme" | "credentials" | "query" | "port" };
+    }
+  | { code: "noTutorModel" }
+  | { code: "emptyReply" }
+  | { code: "speechModelMissing"; params: { language: string; model: string } }
+  | { code: "speechModelNotDownloaded"; params: { model: string } }
+  | { code: "vadModelMissing" }
+  | { code: "voiceEngineUnavailable"; params: { language: string; engine: string } }
+  | { code: "voiceEngineOtherLanguages"; params: { language: string; engine: string } }
+  | { code: "phononModelMissing"; params: { model: string; nonCommercial: boolean } }
+  | { code: "googleKeyMissing" }
+  | { code: "googleKeyRejected" }
+  | { code: "googleApiDisabled" }
+  | { code: "googleQuota" }
+  | { code: "googleOffline" }
+  | { code: "googleNoVoice"; params: { language: string } }
+  | { code: "microphoneNotFound" }
+  | { code: "microphoneFailed"; params: { detail: string } }
+  | { code: "downloadFailed"; params: { detail: string } }
+  | { code: "downloadCorrupted" }
+  | { code: "translationNeedsNativeLanguage" }
+  | { code: "translationTimeout" }
+  | { code: "translationFailed" };
+
+/** `params` of the `UserError` with `code`, or `{}` for one without. */
+export type UserErrorParams<C extends UserError["code"]> =
+  Extract<UserError, { code: C }> extends { params: infer P } ? P : Record<string, never>;
+
+/**
+ * Error shape for every rejected command (Rust `ErrorPayload`), also sent in
+ * `LlmStatus.error`, `TtsInfo.error` and `tts://error`. `message` is English.
+ */
+export type AppError = {
   kind: "io" | "json" | "tauri" | "db" | "not_found" | "invalid" | "engine";
   message: string;
-}
+} & (UserError | { code?: undefined });
 
 export function isAppError(e: unknown): e is AppError {
   return typeof e === "object" && e !== null && "kind" in e && "message" in e;
 }
 
+/** What went wrong, in the interface language when Rust sent a `code`. */
 export function errorMessage(e: unknown): string {
-  if (isAppError(e)) return e.message;
-  if (e instanceof Error) return e.message;
-  return String(e);
+  const m = messages().errors;
+  if (isAppError(e)) {
+    if (e.code && e.code in m.codes) {
+      const params: Record<string, unknown> = { ...("params" in e ? e.params : {}) };
+      if (typeof params.language === "string") {
+        params.language = languageName(params.language) ?? params.language;
+      }
+      const write = m.codes[e.code] as (p: Record<string, unknown>) => string;
+      return write(params);
+    }
+    return m.other(e.message);
+  }
+  if (e instanceof Error) return m.other(e.message);
+  return m.other(String(e));
 }
 
 export interface EngineIds {
@@ -202,8 +255,8 @@ export interface LlmStatus {
   reachable: boolean;
   /** Chat models the provider offers (0 when unreachable). */
   modelCount: number;
-  /** Friendly reason when unreachable. */
-  error: string | null;
+  /** Why it's unreachable; show it with `errorMessage`. */
+  error: AppError | null;
 }
 
 export interface Session {
@@ -355,8 +408,9 @@ export interface TtsInfo {
   /** Show the speed slider only when true. */
   speed: boolean;
   voices: Voice[];
-  /** Why there's no voice: no engine for the language, or the model isn't pulled. */
-  error: string | null;
+  /** Why there's no voice (no engine for the language, the model isn't
+   *  pulled); show it with `errorMessage`. */
+  error: AppError | null;
 }
 
 /** Payload of the global `models://progress` event. */

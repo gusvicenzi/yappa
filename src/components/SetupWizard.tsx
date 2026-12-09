@@ -512,7 +512,7 @@ function VoiceStatus({ info, voiceId }: { info: TtsInfo | string | undefined; vo
   const t = useMessages().wizard;
   if (info === undefined) return <p className="text-slate-500">{t.voiceChecking}</p>;
   if (typeof info === "string" || info.error) {
-    const why = typeof info === "string" ? info : (info.error ?? "");
+    const why = typeof info === "string" ? info : info.error ? errorMessage(info.error) : "";
     return <p className="text-amber-800">{t.voice(why)}</p>;
   }
   const engine = info.engines.find((e) => e.id === info.engine)?.name ?? info.engine;

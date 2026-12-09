@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useMessages } from "../i18n";
-import { api, errorMessage, type LlmStatus } from "../lib/ipc";
+import { api, errorMessage, isAppError, type LlmStatus } from "../lib/ipc";
 
 /** How often to re-check while the provider is down, so the banner clears
  *  on its own once the learner starts Ollama. */
@@ -20,7 +20,10 @@ export function useLlmStatus() {
       setStatus(await api.checkLlm());
     } catch (e) {
       // `check_llm` never fails on its own; this is an IPC-level problem.
-      setStatus({ provider: "", reachable: false, modelCount: 0, error: errorMessage(e) });
+      const error = isAppError(e)
+        ? e
+        : { kind: "tauri" as const, message: e instanceof Error ? e.message : String(e) };
+      setStatus({ provider: "", reachable: false, modelCount: 0, error });
     } finally {
       setChecking(false);
     }
@@ -69,7 +72,7 @@ export function LlmBanner({
     >
       <div className="min-w-0 flex-1">
         <p className="font-medium">{t.unreachable(name)}</p>
-        {status.error && <p className="mt-0.5 text-amber-800">{status.error}</p>}
+        {status.error && <p className="mt-0.5 text-amber-800">{errorMessage(status.error)}</p>}
       </div>
       <button
         type="button"

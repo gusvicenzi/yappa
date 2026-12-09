@@ -10,9 +10,71 @@ import type {
   PatternStatus,
   PresetId,
   SpeechModelSource,
+  UserError,
+  UserErrorParams,
 } from "../lib/ipc";
 
+/** One text per `UserError` code, given its params (language names
+ *  already in the interface language). */
+type ErrorTexts = { [C in UserError["code"]]: (params: UserErrorParams<C>) => string };
+
 export const en = {
+  errors: {
+    /** Errors without a code: the English detail as it is. */
+    other: (detail: string) => detail,
+    codes: {
+      ollamaNotRunning: ({ url }) =>
+        `Ollama isn't running at ${url}. Open the Ollama app or run \`ollama serve\`.`,
+      ollamaUnreachable: ({ url, localNetwork }) =>
+        `Can't reach Ollama at ${url}. Check the address in Settings → Models → Advanced, and that Ollama on that computer accepts network connections (OLLAMA_HOST=0.0.0.0).${
+          localNetwork
+            ? " Also allow Yappa in System Settings → Privacy & Security → Local Network."
+            : ""
+        }`,
+      ollamaAddress: ({ problem }) =>
+        `Ollama address: ${
+          {
+            format: "use an IP or name and a port, like 192.168.1.50:11434",
+            scheme: "it must start with http:// or https://",
+            credentials: "remove the user name and password",
+            query: "remove everything from the ? or # on",
+            port: "it can't have a port",
+          }[problem]
+        }`,
+      noTutorModel: () => "Pick a model in Settings first.",
+      emptyReply: () => "The model returned an empty reply.",
+      speechModelMissing: ({ language, model }) =>
+        `To talk in ${language}, download the speech model "${model}" in Settings → Speech recognition.`,
+      speechModelNotDownloaded: ({ model }) =>
+        `The speech model "${model}" isn't downloaded yet. Download it in Settings.`,
+      vadModelMissing: () =>
+        "Download the voice detection model in Settings to use hands-free mode.",
+      voiceEngineUnavailable: ({ language, engine }) =>
+        `No voice for ${language} yet: the "${engine}" voice engine isn't available. Replies are shown as text.`,
+      voiceEngineOtherLanguages: ({ language, engine }) =>
+        `No voice for ${language} yet: ${engine} only speaks other languages. Replies are shown as text.`,
+      phononModelMissing: ({ model, nonCommercial }) =>
+        `The speech model "${model}" isn't installed in Ollama. Run \`ollama pull ${model}\`.${
+          nonCommercial ? " Its license (CC BY-NC 4.0) allows non-commercial use only." : ""
+        }`,
+      googleKeyMissing: () =>
+        "Add a Google Cloud API key in Settings → Models to use Google voices.",
+      googleKeyRejected: () => "Google rejected the API key. Check it in Settings → Models.",
+      googleApiDisabled: () =>
+        "The Cloud Text-to-Speech API isn't enabled for this key's Google Cloud project. Enable it in the Google Cloud console (APIs & Services → Library).",
+      googleQuota: () => "Google's quota for this key is used up. Try again later.",
+      googleOffline: () => "Couldn't reach Google Cloud. Check your internet connection.",
+      googleNoVoice: ({ language }) => `Google has no ${language} voice for Yappa yet.`,
+      microphoneNotFound: () => "No microphone found.",
+      microphoneFailed: ({ detail }) => `Couldn't open the microphone: ${detail}`,
+      downloadFailed: ({ detail }) => `The download failed: ${detail}`,
+      downloadCorrupted: () => "The downloaded file is corrupted. Try again.",
+      translationNeedsNativeLanguage: () =>
+        "Choose a native language other than the one you practice to see translations.",
+      translationTimeout: () => "The translation took too long and was stopped.",
+      translationFailed: () => "The model didn't give a usable translation.",
+    } satisfies ErrorTexts as ErrorTexts,
+  },
   common: {
     back: "Back",
     next: "Next",

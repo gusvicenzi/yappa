@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use super::{SttEngine, Transcript, Word};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::models::{self, registry};
 
 pub const ID: &str = "whisper";
@@ -69,9 +69,9 @@ impl WhisperStt {
             .filter(|p| p.is_file())
             .ok_or_else(|| {
                 let name = registry::find(model_id).map_or(model_id, |e| e.name);
-                AppError::Invalid(format!(
-                    "The speech model '{name}' isn't downloaded yet. Download it in Settings."
-                ))
+                AppError::from(UserError::SpeechModelNotDownloaded {
+                    model: name.to_string(),
+                })
             })?;
         // Free the old model first, so two never sit in memory together.
         if let Some(old) = slot.take() {
