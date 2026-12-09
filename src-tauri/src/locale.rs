@@ -1,7 +1,10 @@
 //! The interface language (M15). The frontend holds every translated text;
-//! Rust only needs to know which language is in use, to label the macOS menu.
+//! Rust only needs to know which language is in use, to label the macOS menu
+//! (`menu.rs`).
 
 use serde::Serialize;
+
+use crate::settings::UiLanguagePref;
 
 /// A language the interface is translated into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -34,6 +37,15 @@ pub fn from_locales<S: AsRef<str>>(locales: impl IntoIterator<Item = S>) -> UiLa
 /// The computer's interface language, as far as Yappa is translated.
 pub fn system() -> UiLanguage {
     from_locales(sys_locale::get_locales())
+}
+
+/// The interface language for the learner's setting.
+pub fn resolve(pref: UiLanguagePref) -> UiLanguage {
+    match pref {
+        UiLanguagePref::System => system(),
+        UiLanguagePref::English => UiLanguage::English,
+        UiLanguagePref::PortugueseBr => UiLanguage::PortugueseBr,
+    }
 }
 
 #[cfg(test)]

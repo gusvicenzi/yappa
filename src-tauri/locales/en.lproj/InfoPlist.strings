@@ -1,0 +1,3 @@
+/* macOS permission prompts in English. Keep in step with Info.plist (the fallback). */
+"NSMicrophoneUsageDescription" = "Yappa listens while you hold the talk button so it can transcribe what you say. Audio is processed on this Mac.";
+"NSLocalNetworkUsageDescription" = "Yappa connects to Ollama on another computer when you set its address in Settings.";

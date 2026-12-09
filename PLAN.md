@@ -225,7 +225,7 @@ Goal: a learner can use Yappa in Brazilian Portuguese, not only English. The tut
 - [x] **M15.3** Every other screen, dates and numbers in the interface language, and an ESLint rule against text written directly in JSX.
 - [x] **M15.4** Errors the learner can fix come from Rust as a code plus values (`AppError::User`), and the frontend writes the sentence.
 - [x] **M15.5** Model, preset and starter mistake descriptions from a per-language catalog (`src/i18n/catalog/`), checked by a Rust test.
-- [ ] **M15.6** The macOS menu in the interface language, and translated permission prompts (`InfoPlist.strings`).
+- [x] **M15.6** The macOS menu in the interface language, and translated permission prompts (`InfoPlist.strings`).
 - [ ] **M15.7** `/showcase.html?lang=pt-BR` and docs.
 - [ ] **M15.8** 🙋 Review the Portuguese texts, and try a bundled build on a Mac set to Portuguese.
 

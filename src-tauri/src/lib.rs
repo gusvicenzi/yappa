@@ -105,8 +105,11 @@ pub fn run() {
             // DB and run migrations before any command can use it.
             let state = tauri::async_runtime::block_on(init_state(app.handle()))?;
             start_analysis_worker(app.handle(), &state);
+            let ui = tauri::async_runtime::block_on(settings::load(&state.db))
+                .map(|s| s.ui.language)
+                .unwrap_or_default();
             app.manage(state);
-            menu::install(app.handle())?;
+            menu::install(app.handle(), locale::resolve(ui))?;
             Ok(())
         })
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))

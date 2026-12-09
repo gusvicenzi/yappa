@@ -35,6 +35,10 @@
     ],
     "macOS": {
       "entitlements": "./Entitlements.plist",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "./locales/en.lproj/InfoPlist.strings",
+        "Resources/pt-BR.lproj/InfoPlist.strings": "./locales/pt-BR.lproj/InfoPlist.strings"
+      },
       "minimumSystemVersion": "13.4"
     }
   }

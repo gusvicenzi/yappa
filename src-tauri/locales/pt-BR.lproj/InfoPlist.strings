@@ -1,0 +1,3 @@
+/* macOS permission prompts in Brazilian Portuguese. macOS picks them by the Mac's language. */
+"NSMicrophoneUsageDescription" = "O Yappa escuta enquanto você segura o botão de falar, para transcrever o que você diz. O áudio é processado neste Mac.";
+"NSLocalNetworkUsageDescription" = "O Yappa se conecta ao Ollama em outro computador quando você define o endereço dele em Configurações.";
