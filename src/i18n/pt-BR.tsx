@@ -252,4 +252,232 @@ export const ptBR: Messages = {
     continueIt: "Continuar",
     startNewOne: "começar uma nova",
   },
+  chat: {
+    title: "Conversa",
+    handsFree: "Mãos livres",
+    stopSpeaking: "Parar de falar",
+    sayHelloHandsFree: "Diga oi! É só começar a falar, ou digite abaixo.",
+    sayHello: "Diga oi! Segure o botão de falar (ou a barra de espaço) e fale, ou digite abaixo.",
+    listening: "Ouvindo…",
+    handsFreeHint: "Mãos livres: é só começar a falar.",
+    transcribing: "Transcrevendo…",
+    placeholder: (language) => `…ou digite em ${language} (Enter para enviar)`,
+    send: "Enviar",
+    nothingHeardHandsFree: "Não entendi. Tente de novo.",
+    nothingHeard: "Não entendi. Segure o botão enquanto fala.",
+    tooShort: "Segure o botão (ou a barra de espaço) enquanto fala.",
+    voiceUnavailable: (reason) => `A voz do tutor não está disponível: ${reason}`,
+    tryAfterTurn: "Tente de novo depois desta resposta.",
+    chooseNativeLanguage: "Escolha seu idioma nativo para ver traduções.",
+    openSettings: "Abrir Configurações",
+    translate: "Traduzir",
+    hideTranslation: "Esconder tradução",
+    replay: "Ouvir de novo",
+    replaySlowly: "Ouvir devagar",
+    confidence: (word, percent) => `${word}, ${percent}% de certeza`,
+    confidenceTip: (percent) => `${percent}% de certeza`,
+    sendNow: "Enviar agora",
+    tutorSpeaking: "Tutor falando…",
+    thinking: "Pensando…",
+  },
+  pushToTalk: {
+    hold: "Segure para falar",
+    tip: "Segure para falar (ou segure a barra de espaço)",
+    hearing: "Ouvindo você…",
+    listening: "Ouvindo…",
+  },
+  sidebar: {
+    settings: "Configurações",
+    expand: (language) => `Abrir ${language}`,
+    collapse: (language) => `Fechar ${language}`,
+    newConversationIn: (language) => `Nova conversa em ${language}`,
+    noConversations: "Nenhuma conversa ainda.",
+    hideArchived: "Esconder arquivadas",
+    archived: (count) => `Arquivadas (${count})`,
+    addLanguage: "+ Adicionar idioma",
+    progress: "Progresso",
+    models: "Modelos",
+    newConversation: "Nova conversa",
+    confirmDelete: "Apagar esta conversa e as correções dela? Não dá para desfazer.",
+    delete: "Apagar",
+    cancel: "Cancelar",
+    messages: (count) => (count === 1 ? "1 msg" : `${count} msgs`),
+    archive: (title) => `Arquivar "${title}"`,
+    unarchive: (title) => `Desarquivar "${title}"`,
+    deleteTitle: (title) => `Apagar "${title}"`,
+  },
+  feedback: {
+    title: "Feedback",
+    corrections: (count) => (count === 1 ? "1 correção" : `${count} correções`),
+    empty: "As correções do que você disser vão aparecer aqui.",
+    loadError: "Não foi possível carregar as correções.",
+    checking: "Verificando…",
+    looksGood: "✓ Tudo certo",
+    failed: "Não foi possível verificar esta.",
+    notChecked: "Não verificada",
+    kinds: {
+      grammar: "gramática",
+      vocabulary: "vocabulário",
+      naturalness: "naturalidade",
+      pronunciation: "pronúncia",
+    },
+    severities: ["", "Leve", "Erro", "Confuso"],
+    severity: (n) => `gravidade ${n} de 3`,
+    shouldBe: "o certo é",
+  },
+  progress: {
+    title: (language) => `Seu progresso em ${language}`,
+    languageTabs: "Idioma",
+    loading: "Carregando…",
+    emptyTitle: "Nenhum progresso ainda",
+    emptyBody:
+      "Converse com seu tutor. Seus erros frequentes, assuntos e palavras novas vão aparecer aqui.",
+    stats: {
+      sessions: "Conversas",
+      messages: "Mensagens",
+      corrections: "Correções",
+      words: "Palavras usadas",
+      mastered: "Erros superados",
+    },
+    perDay: "Mensagens por dia",
+    lastDays: (days) => `últimos ${days} dias`,
+    mistakes: "Erros frequentes",
+    mostFrequent: "os mais frequentes primeiro",
+    noMistakes: "Nenhum erro frequente até agora. Muito bem!",
+    topics: "Assuntos que você conversou",
+    topicsLater: "Os assuntos aparecem depois que suas mensagens são verificadas.",
+    words: "Palavras que você usou",
+    newestFirst: "as mais recentes primeiro",
+    wordsLater: "As palavras aparecem depois que suas mensagens são verificadas.",
+    mixedUp: (times) => `· confundida ${times}×`,
+    times: (n) => (n === 1 ? "1 vez" : `${n} vezes`),
+    status: {
+      active: "Praticando",
+      improving: "Melhorando",
+      mastered: "Superado",
+    },
+    chartLabel: (days, max) => `Mensagens por dia nos últimos ${days} dias, até ${max} por dia`,
+    noPractice: "Sem prática",
+    dayDetail: (messages, sessions) =>
+      `${messages === 1 ? "1 mensagem" : `${messages} mensagens`} · ${
+        sessions === 1 ? "1 conversa" : `${sessions} conversas`
+      }`,
+    today: "Hoje",
+  },
+  models: {
+    title: "Modelos",
+    intro:
+      "Tudo roda neste computador. Os modelos só são baixados quando você pede, depois que você aceita a licença deles.",
+    markedFor: (language) =>
+      ` Os modelos de fala estão marcados para ${language}, seu idioma ativo.`,
+    loading: "Carregando…",
+    diskUsed: "Espaço em disco usado pelos modelos do Yappa",
+    noneDownloaded: "Nenhum modelo baixado ainda.",
+    downloaded: (n, total) => `${n} de ${total} modelos baixados.`,
+    storedIn: (dir) => <>Salvos em {dir}</>,
+    kinds: { stt: "Reconhecimento de fala", vad: "Detecção de voz" },
+    notFor: (language) => `Não serve para ${language}`,
+    usedFor: (languages) =>
+      `O Yappa usa este para entender você em ${languages}. O microfone não vai funcionar nesses idiomas até você baixar um modelo de fala de novo.`,
+    handsFreeNeeds:
+      "O modo mãos livres precisa deste. Ele vai ficar desligado até você baixar o modelo de novo.",
+    inUse: "Em uso",
+    downloadedOn: (date) => ` · baixado em ${date}`,
+    delete: "Apagar",
+    download: "Baixar",
+    installed: "Instalado",
+    cancel: "Cancelar",
+    confirmDelete: (model, size) => `Apagar ${model} e liberar ${size}?`,
+    tutorModels: "Modelos do tutor (Ollama)",
+    ollamaUnreachable:
+      "O Yappa não consegue acessar o Ollama, então não dá para listar os modelos do tutor.",
+    noTutorModels: (command) => (
+      <>O Ollama ainda não tem modelos de chat. Instale um de ollama.com/library com {command}.</>
+    ),
+    parameters: (size) => ` · ${size} parâmetros`,
+    ollamaTotal: (size, command) => (
+      <>
+        {size} no Ollama, gerenciados pelo próprio Ollama. Para remover um, use {command}.
+      </>
+    ),
+    needSpeechModel:
+      "Baixe um modelo de fala para usar o microfone. O chat por texto funciona sem ele.",
+    licenseTitle: (model) => `Baixar ${model}?`,
+    licenseSize: (size) => `${size} serão baixados e guardados neste computador.`,
+    accept: "Aceitar a licença e baixar",
+  },
+  voices: {
+    engineFor: (language) => `Mecanismo de voz para ${language}`,
+    voiceFor: (language) => `Voz para ${language}`,
+    default: "Padrão",
+    playPreview: (language) => `Ouvir a amostra da voz em ${language}`,
+    stopPreview: (language) => `Parar a amostra da voz em ${language}`,
+    stop: "Parar",
+    hear: "Ouvir esta voz",
+    loading: "Carregando vozes…",
+    speed: (speed) => `Velocidade · ${speed}×`,
+    speedHint: "Só para as vozes que permitem mudar a velocidade.",
+    previewFailed: (reason) => `Não foi possível tocar a amostra: ${reason}`,
+  },
+  speechModels: {
+    modelFor: (language) => `Modelo de fala para ${language}`,
+    automatic: "Automático",
+    notDownloaded: " (não baixado)",
+    uses: (model) => `Usa ${model}.`,
+    sources: {
+      language: "Sua escolha para este idioma.",
+      global: "Seu modelo padrão.",
+      preset: "Escolhido para o seu computador.",
+      installed: "Já baixado.",
+    },
+    download: (size) => `Baixar · ${size}`,
+    downloadToTalk: (language) =>
+      `Baixe este modelo para falar em ${language}. O chat por texto funciona sem ele.`,
+  },
+  cloudVoices: {
+    title: "Vozes do Google Cloud",
+    intro:
+      'Vozes naturais para todos os idiomas, inclusive italiano. Opcional: depois de salvar uma chave, escolha "Google Cloud" para um idioma em Idiomas. Só as respostas do tutor nesses idiomas são enviadas ao Google. O nível gratuito cobre cerca de 1 milhão de caracteres por mês de vozes Chirp 3 HD.',
+    checking: "Verificando o cofre de senhas do sistema…",
+    saved: "✓ Chave de API salva no cofre de senhas do sistema",
+    replace: "Trocar",
+    remove: "Remover",
+    keyLabel: "Chave de API do Google Cloud",
+    keyPlaceholder: "Cole sua chave de API",
+    save: "Salvar",
+    cancel: "Cancelar",
+    howTo: "Como conseguir uma chave",
+    steps: [
+      "Em console.cloud.google.com, crie um projeto (o faturamento precisa estar ativado).",
+      'APIs e serviços → Biblioteca: ative a "Cloud Text-to-Speech API".',
+      "APIs e serviços → Credenciais → Criar credenciais → Chave de API. Em Restrições de API, permita só a Cloud Text-to-Speech API.",
+      "Cole a chave aqui.",
+    ],
+  },
+  ollamaAddress: {
+    label: "Endereço do Ollama",
+    connecting: "Conectando…",
+    test: "Testar",
+    save: "Salvar",
+    useThisComputer: (url) => `Usar este computador (${url})`,
+    connected: (count) =>
+      `✓ Conectado. ${count === 1 ? "1 modelo de chat encontrado" : `${count} modelos de chat encontrados`}.`,
+    noAnswer: (reason) => `Salvo, mas ainda sem resposta. ${reason}`,
+    help: (example, host) => (
+      <>
+        Para usar o Ollama em outro computador, informe o IP e a porta dele, por exemplo {example}.
+        Inicie o Ollama lá com {host} para ele aceitar conexões. Suas conversas são enviadas para
+        esse computador, sem criptografia a menos que o endereço comece com https, então use só um
+        servidor e uma rede de confiança. As vozes Phonon também vêm dele.
+      </>
+    ),
+  },
+  llmBanner: {
+    unreachable: (provider) =>
+      provider
+        ? `Não foi possível acessar o ${provider}, então o tutor não consegue responder.`
+        : "Não foi possível acessar o modelo do tutor, então o tutor não consegue responder.",
+    checking: "Verificando…",
+  },
+  toast: { dismiss: "Fechar" },
 };

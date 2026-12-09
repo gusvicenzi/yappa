@@ -3,7 +3,14 @@
 // order and plurals. Keep them short and plain, like the rest of the app.
 
 import type { ReactNode } from "react";
-import type { CefrLevel, PresetId } from "../lib/ipc";
+import type {
+  CefrLevel,
+  Correction,
+  ModelKind,
+  PatternStatus,
+  PresetId,
+  SpeechModelSource,
+} from "../lib/ipc";
 
 export const en = {
   common: {
@@ -251,6 +258,235 @@ export const en = {
     continueIt: "Continue it",
     startNewOne: "start a new one",
   },
+  chat: {
+    title: "Conversation",
+    handsFree: "Hands-free",
+    stopSpeaking: "Stop speaking",
+    sayHelloHandsFree: "Say hello! Just start talking, or type below.",
+    sayHello: "Say hello! Hold the talk button (or Space) and speak, or type below.",
+    listening: "Listening…",
+    handsFreeHint: "Hands-free: just start talking.",
+    transcribing: "Transcribing…",
+    placeholder: (language: string) => `…or type in ${language} (Enter to send)`,
+    send: "Send",
+    nothingHeardHandsFree: "I didn't catch that. Try again.",
+    nothingHeard: "I didn't catch that. Hold the button while you speak.",
+    tooShort: "Hold the button (or Space) while you speak.",
+    voiceUnavailable: (reason: string) => `The tutor's voice isn't available: ${reason}`,
+    tryAfterTurn: "Try again after this turn.",
+    chooseNativeLanguage: "Choose your native language to see translations.",
+    openSettings: "Open Settings",
+    translate: "Translate",
+    hideTranslation: "Hide translation",
+    replay: "Replay",
+    replaySlowly: "Replay slowly",
+    confidence: (word: string, percent: number) => `${word}, ${percent}% confident`,
+    confidenceTip: (percent: number) => `${percent}% confident`,
+    sendNow: "Send now",
+    tutorSpeaking: "Tutor speaking…",
+    thinking: "Thinking…",
+  },
+  pushToTalk: {
+    hold: "Hold to talk",
+    tip: "Hold to talk (or hold Space)",
+    hearing: "Hearing you…",
+    listening: "Listening…",
+  },
+  sidebar: {
+    settings: "Settings",
+    expand: (language: string) => `Expand ${language}`,
+    collapse: (language: string) => `Collapse ${language}`,
+    newConversationIn: (language: string) => `New conversation in ${language}`,
+    noConversations: "No conversations yet.",
+    hideArchived: "Hide archived",
+    archived: (count: number) => `Archived (${count})`,
+    addLanguage: "+ Add a language",
+    progress: "Progress",
+    models: "Models",
+    newConversation: "New conversation",
+    confirmDelete: "Delete this conversation and its corrections? This can't be undone.",
+    delete: "Delete",
+    cancel: "Cancel",
+    messages: (count: number) => (count === 1 ? "1 msg" : `${count} msgs`),
+    archive: (title: string) => `Archive "${title}"`,
+    unarchive: (title: string) => `Unarchive "${title}"`,
+    deleteTitle: (title: string) => `Delete "${title}"`,
+  },
+  feedback: {
+    title: "Feedback",
+    corrections: (count: number) => (count === 1 ? "1 correction" : `${count} corrections`),
+    empty: "Corrections for what you say will show up here.",
+    loadError: "Couldn't load corrections.",
+    checking: "Checking…",
+    looksGood: "✓ Looks good",
+    failed: "Couldn't check this one.",
+    notChecked: "Not checked",
+    kinds: {
+      grammar: "grammar",
+      vocabulary: "vocabulary",
+      naturalness: "naturalness",
+      pronunciation: "pronunciation",
+    } satisfies Record<Correction["kind"], string>,
+    severities: ["", "Minor", "Mistake", "Unclear"],
+    severity: (n: number) => `severity ${n} of 3`,
+    shouldBe: "should be",
+  },
+  progress: {
+    title: (language: string) => `Your ${language} progress`,
+    languageTabs: "Language",
+    loading: "Loading…",
+    emptyTitle: "No progress yet",
+    emptyBody:
+      "Have a conversation with your tutor. Your recurring mistakes, topics and new words will show up here.",
+    stats: {
+      sessions: "Conversations",
+      messages: "Messages",
+      corrections: "Corrections",
+      words: "Words used",
+      mastered: "Mistakes mastered",
+    },
+    perDay: "Messages per day",
+    lastDays: (days: number) => `last ${days} days`,
+    mistakes: "Recurring mistakes",
+    mostFrequent: "most frequent first",
+    noMistakes: "No recurring mistakes so far. Nice!",
+    topics: "Topics you've talked about",
+    topicsLater: "Topics appear once your messages are checked.",
+    words: "Words you've used",
+    newestFirst: "newest first",
+    wordsLater: "Words appear once your messages are checked.",
+    mixedUp: (times: number) => `· mixed up ${times}×`,
+    times: (n: number) => (n === 1 ? "1 time" : `${n} times`),
+    status: {
+      active: "Practicing",
+      improving: "Improving",
+      mastered: "Mastered",
+    } satisfies Record<PatternStatus, string>,
+    chartLabel: (days: number, max: number) =>
+      `Messages per day over the last ${days} days, up to ${max} a day`,
+    noPractice: "No practice",
+    dayDetail: (messages: number, sessions: number) =>
+      `${messages === 1 ? "1 message" : `${messages} messages`} · ${
+        sessions === 1 ? "1 conversation" : `${sessions} conversations`
+      }`,
+    today: "Today",
+  },
+  models: {
+    title: "Models",
+    intro:
+      "Everything runs on this computer. Models are downloaded only when you ask, after you accept their license.",
+    markedFor: (language: string) =>
+      ` Speech models are marked for ${language}, your active language.`,
+    loading: "Loading…",
+    diskUsed: "Disk space used by Yappa's models",
+    noneDownloaded: "No models downloaded yet.",
+    downloaded: (n: number, total: number) => `${n} of ${total} models downloaded.`,
+    storedIn: (dir: ReactNode) => <>Stored in {dir}</>,
+    kinds: { stt: "Speech recognition", vad: "Voice detection" } satisfies Record<
+      ModelKind,
+      string
+    >,
+    notFor: (language: string) => `Not for ${language}`,
+    usedFor: (languages: string) =>
+      `Yappa uses this one to understand you in ${languages}. The microphone won't work there until you download a speech model again.`,
+    handsFreeNeeds: "Hands-free mode needs this. It will turn off until you download it again.",
+    inUse: "In use",
+    downloadedOn: (date: string) => ` · downloaded ${date}`,
+    delete: "Delete",
+    download: "Download",
+    installed: "Installed",
+    cancel: "Cancel",
+    confirmDelete: (model: string, size: string) => `Delete ${model} and free ${size}?`,
+    tutorModels: "Tutor models (Ollama)",
+    ollamaUnreachable: "Yappa can't reach Ollama, so it can't list tutor models.",
+    noTutorModels: (command: ReactNode) => (
+      <>Ollama has no chat models yet. Install one from ollama.com/library with {command}.</>
+    ),
+    parameters: (size: string) => ` · ${size} parameters`,
+    ollamaTotal: (size: string, command: ReactNode) => (
+      <>
+        {size} in Ollama, managed by Ollama itself. Remove one with {command}.
+      </>
+    ),
+    needSpeechModel: "Download a speech model to use the microphone. Text chat works without one.",
+    licenseTitle: (model: string) => `Download ${model}?`,
+    licenseSize: (size: string) => `${size} will be downloaded and stored on this computer.`,
+    accept: "Accept license and download",
+  },
+  voices: {
+    engineFor: (language: string) => `Voice engine for ${language}`,
+    voiceFor: (language: string) => `Voice for ${language}`,
+    default: "Default",
+    playPreview: (language: string) => `Play the ${language} voice preview`,
+    stopPreview: (language: string) => `Stop the ${language} voice preview`,
+    stop: "Stop",
+    hear: "Hear this voice",
+    loading: "Loading voices…",
+    speed: (speed: string) => `Speed · ${speed}×`,
+    speedHint: "Only for voices that support speed changes.",
+    previewFailed: (reason: string) => `Couldn't play the preview: ${reason}`,
+  },
+  speechModels: {
+    modelFor: (language: string) => `Speech model for ${language}`,
+    automatic: "Automatic",
+    notDownloaded: " (not downloaded)",
+    uses: (model: string) => `Uses ${model}.`,
+    sources: {
+      language: "Your pick for this language.",
+      global: "Your default model.",
+      preset: "Picked for your computer.",
+      installed: "Already downloaded.",
+    } satisfies Record<SpeechModelSource, string>,
+    download: (size: string) => `Download · ${size}`,
+    downloadToTalk: (language: string) =>
+      `Download it to talk in ${language}. Text chat works without it.`,
+  },
+  cloudVoices: {
+    title: "Google Cloud voices",
+    intro:
+      'Natural voices for every language, including Italian. Optional: once a key is saved, pick "Google Cloud" for a language under Languages. Only the tutor\'s replies in those languages are sent to Google. The free tier covers about 1 million characters a month of Chirp 3 HD voices.',
+    checking: "Checking the keychain…",
+    saved: "✓ API key saved in your keychain",
+    replace: "Replace",
+    remove: "Remove",
+    keyLabel: "Google Cloud API key",
+    keyPlaceholder: "Paste your API key",
+    save: "Save",
+    cancel: "Cancel",
+    howTo: "How to get a key",
+    steps: [
+      "In console.cloud.google.com, create a project (billing must be turned on).",
+      'APIs & Services → Library: enable "Cloud Text-to-Speech API".',
+      "APIs & Services → Credentials → Create credentials → API key. Under API restrictions, allow only the Cloud Text-to-Speech API.",
+      "Paste the key here.",
+    ],
+  },
+  ollamaAddress: {
+    label: "Ollama address",
+    connecting: "Connecting…",
+    test: "Test",
+    save: "Save",
+    useThisComputer: (url: string) => `Use this computer (${url})`,
+    connected: (count: number) =>
+      `✓ Connected. ${count === 1 ? "1 chat model" : `${count} chat models`} found.`,
+    noAnswer: (reason: string) => `Saved, but there's no answer yet. ${reason}`,
+    help: (example: ReactNode, host: ReactNode) => (
+      <>
+        To use Ollama on another computer, enter its IP and port, for example {example}. Start
+        Ollama there with {host} so it accepts connections. Your conversations are sent to that
+        computer, unencrypted unless the address starts with https, so only use a server and network
+        you trust. Phonon voices come from it too.
+      </>
+    ),
+  },
+  llmBanner: {
+    unreachable: (provider: string | null) =>
+      provider
+        ? `${provider} isn't reachable, so the tutor can't reply.`
+        : "The tutor model isn't reachable, so the tutor can't reply.",
+    checking: "Checking…",
+  },
+  toast: { dismiss: "Dismiss" },
 };
 
 export type Messages = typeof en;

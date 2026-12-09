@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
+import { useMessages } from "../i18n";
 import {
   api,
   type AnalysisReady,
@@ -20,6 +21,7 @@ interface Props {
  * `analysis://ready` event instead of waiting on the turn.
  */
 export function CorrectionsPanel({ sessionId, messages }: Props) {
+  const t = useMessages().feedback;
   const [corrections, setCorrections] = useState<Correction[]>([]);
   /** Status updates from events, newer than the `messages` prop. */
   const [statuses, setStatuses] = useState<Record<string, AnalysisStatus>>({});
@@ -70,19 +72,13 @@ export function CorrectionsPanel({ sessionId, messages }: Props) {
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l border-slate-200 bg-white lg:flex">
       <header className="flex items-baseline justify-between border-b border-slate-200 px-4 py-3">
-        <h2 className="text-sm font-medium text-slate-700">Feedback</h2>
-        {total > 0 && (
-          <span className="text-xs text-slate-500">
-            {total} {total === 1 ? "correction" : "corrections"}
-          </span>
-        )}
+        <h2 className="text-sm font-medium text-slate-700">{t.title}</h2>
+        {total > 0 && <span className="text-xs text-slate-500">{t.corrections(total)}</span>}
       </header>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {learnerMessages.length === 0 ? (
-          <p className="pt-8 text-center text-sm text-slate-500">
-            Corrections for what you say will show up here.
-          </p>
+          <p className="pt-8 text-center text-sm text-slate-500">{t.empty}</p>
         ) : (
           <ol className="flex flex-col gap-4">
             {learnerMessages.map((m) => (
@@ -95,9 +91,7 @@ export function CorrectionsPanel({ sessionId, messages }: Props) {
             ))}
           </ol>
         )}
-        {loadError && (
-          <p className="mt-4 text-center text-xs text-red-600">Couldn't load corrections.</p>
-        )}
+        {loadError && <p className="mt-4 text-center text-xs text-red-600">{t.loadError}</p>}
       </div>
     </aside>
   );
@@ -129,16 +123,17 @@ function MessageFeedback({
 }
 
 function StatusLine({ status }: { status: AnalysisStatus }) {
+  const t = useMessages().feedback;
   switch (status) {
     case "pending":
-      return <p className="animate-pulse text-xs text-slate-400">Checking…</p>;
+      return <p className="animate-pulse text-xs text-slate-400">{t.checking}</p>;
     case "done":
-      return <p className="text-xs text-emerald-600">✓ Looks good</p>;
+      return <p className="text-xs text-emerald-600">{t.looksGood}</p>;
     case "failed":
-      return <p className="text-xs text-slate-400">Couldn't check this one.</p>;
+      return <p className="text-xs text-slate-400">{t.failed}</p>;
     case "none":
       // Said before corrections existed; nothing to show.
-      return <p className="text-xs text-slate-300">Not checked</p>;
+      return <p className="text-xs text-slate-300">{t.notChecked}</p>;
   }
 }
 
@@ -149,18 +144,17 @@ const KIND_STYLE: Record<Correction["kind"], string> = {
   pronunciation: "bg-rose-50 text-rose-700",
 };
 
-const SEVERITY_LABEL = ["", "Minor", "Mistake", "Unclear"];
-
 /** One correction, as a list item (also the tutorial's example). */
 export function CorrectionCard({ correction: c }: { correction: Correction }) {
+  const t = useMessages().feedback;
   return (
     <li className="rounded-lg border border-slate-200 px-3 py-2">
       <div className="mb-1 flex items-center gap-2">
         <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${KIND_STYLE[c.kind]}`}>
-          {c.kind}
+          {t.kinds[c.kind] ?? c.kind}
         </span>
-        <span className="text-[11px] text-slate-400" aria-label={`severity ${c.severity} of 3`}>
-          {SEVERITY_LABEL[c.severity] ?? ""}
+        <span className="text-[11px] text-slate-400" aria-label={t.severity(c.severity)}>
+          {t.severities[c.severity] ?? ""}
         </span>
       </div>
       <p className="text-sm leading-snug">
@@ -168,7 +162,7 @@ export function CorrectionCard({ correction: c }: { correction: Correction }) {
         <span className="mx-1.5 text-slate-400" aria-hidden>
           →
         </span>
-        <span className="sr-only">should be</span>
+        <span className="sr-only">{t.shouldBe}</span>
         <span className="font-medium text-emerald-700">{c.suggestion}</span>
       </p>
       <p className="mt-1 text-xs leading-relaxed text-slate-600">{c.explanation}</p>

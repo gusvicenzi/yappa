@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { messages as currentMessages, useMessages } from "../i18n";
 import { api, errorMessage, type Message, type TurnEvent, type VadState } from "../lib/ipc";
 import { toast } from "../lib/toast";
 import { cachedTranslation, fetchTranslation, type WordRange } from "../lib/translations";
@@ -19,7 +20,7 @@ import { TranslationPopover } from "./TranslationPopover";
 interface Props {
   sessionId: string;
   model: string;
-  /** The session's language, for the input placeholder ("Spanish"). */
+  /** The session's language as written in a sentence, for the input placeholder. */
   languageName: string;
   /** The session's language code. */
   targetLang: string;
@@ -70,6 +71,7 @@ export function ChatView({
   handsFree,
   onHandsFreeChange,
 }: Props) {
+  const t = useMessages().chat;
   const [messages, setMessages] = useState<Message[]>([]);
   const [words, setWords] = useState<Record<string, WordView[]>>({});
   const [draft, setDraft] = useState("");
@@ -132,7 +134,7 @@ export function ChatView({
       setSpeaking(e.payload.playing),
     );
     const offError = listen<{ message: string }>("tts://error", (e) =>
-      toast.error(`The tutor's voice isn't available: ${e.payload.message}`),
+      toast.error(currentMessages().chat.voiceUnavailable(e.payload.message)),
     );
     return () => {
       void offState.then((off) => off());
@@ -197,7 +199,7 @@ export function ChatView({
     if (nativeLang === "und") return show({ type: "noLanguage" });
     const cached = cachedTranslation(nativeLang, messageId, range);
     if (cached !== undefined) return show({ type: "text", text: cached });
-    if (busy) return show({ type: "problem", text: "Try again after this turn." });
+    if (busy) return show({ type: "problem", text: t.tryAfterTurn });
 
     const loading: Popover = { anchor: word, content: { type: "loading" } };
     setPopover(loading);
@@ -224,11 +226,7 @@ export function ChatView({
         setPhase("transcribing");
         break;
       case "nothingHeard":
-        setNotice(
-          handsFree
-            ? "I didn't catch that. Try again."
-            : "I didn't catch that. Hold the button while you speak.",
-        );
+        setNotice(handsFree ? t.nothingHeardHandsFree : t.nothingHeard);
         break;
       case "userMessage":
         setMessages((m) => [...m, event.message]);
@@ -377,7 +375,7 @@ export function ChatView({
   async function cancelRecording(reason: "tooShort" | "aborted") {
     await api.cancelRecording().catch(() => {});
     setPhase("idle");
-    if (reason === "tooShort") setNotice("Hold the button (or Space) while you speak.");
+    if (reason === "tooShort") setNotice(t.tooShort);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -391,7 +389,7 @@ export function ChatView({
     <div className="flex min-h-0 min-w-0 flex-1">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
-          <h2 className="text-sm font-medium text-slate-700">Conversation</h2>
+          <h2 className="text-sm font-medium text-slate-700">{t.title}</h2>
           <div className="flex items-center gap-3">
             <label
               className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium select-none ${
@@ -407,7 +405,7 @@ export function ChatView({
                 onChange={(e) => onHandsFreeChange(e.target.checked)}
                 className="accent-indigo-600"
               />
-              Hands-free
+              {t.handsFree}
             </label>
             {speaking && (
               <button
@@ -416,7 +414,7 @@ export function ChatView({
                 className="flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1 text-xs font-medium text-white hover:bg-slate-700"
               >
                 <span aria-hidden className="h-2 w-2 rounded-sm bg-white" />
-                Stop speaking
+                {t.stopSpeaking}
               </button>
             )}
             <span className="font-mono text-xs text-slate-500">{model}</span>
@@ -427,9 +425,7 @@ export function ChatView({
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
             {messages.length === 0 && !busy && (
               <p className="py-12 text-center text-slate-500">
-                {handsFree
-                  ? "Say hello! Just start talking, or type below."
-                  : "Say hello! Hold the talk button (or Space) and speak, or type below."}
+                {handsFree ? t.sayHelloHandsFree : t.sayHello}
               </p>
             )}
             {messages.map((m) => {
@@ -458,13 +454,11 @@ export function ChatView({
                 />
               );
             })}
-            {phase === "recording" && <StatusBubble mine text="Listening…" />}
+            {phase === "recording" && <StatusBubble mine text={t.listening} />}
             {phase === "listening" && !speaking && (
-              <p className="py-1 text-center text-xs text-slate-400">
-                Hands-free: just start talking.
-              </p>
+              <p className="py-1 text-center text-xs text-slate-400">{t.handsFreeHint}</p>
             )}
-            {phase === "transcribing" && <StatusBubble mine text="Transcribing…" />}
+            {phase === "transcribing" && <StatusBubble mine text={t.transcribing} />}
             {streaming !== null && (
               <Bubble role="tutor" text={streaming} pending={streaming.length === 0} />
             )}
@@ -497,7 +491,7 @@ export function ChatView({
               onKeyDown={onKeyDown}
               rows={2}
               maxLength={2000}
-              placeholder={`…or type in ${languageName} (Enter to send)`}
+              placeholder={t.placeholder(languageName)}
               className="min-h-[44px] flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             />
             <button
@@ -505,7 +499,7 @@ export function ChatView({
               disabled={busy || draft.trim().length === 0}
               className="h-11 rounded-md bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
-              Send
+              {t.send}
             </button>
           </div>
         </form>
@@ -515,7 +509,7 @@ export function ChatView({
         <TranslationPopover anchor={popover.anchor} onClose={closePopover}>
           {popover.content.type === "noLanguage" ? (
             <>
-              <p>Choose your native language to see translations.</p>
+              <p>{t.chooseNativeLanguage}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -524,7 +518,7 @@ export function ChatView({
                 }}
                 className="mt-1 font-medium text-indigo-300 hover:text-indigo-200"
               >
-                Open Settings
+                {t.openSettings}
               </button>
             </>
           ) : popover.content.type === "loading" ? (
@@ -569,6 +563,7 @@ function Bubble({
   onReplay?: () => void;
   nextReplaySlow?: boolean;
 }) {
+  const t = useMessages().chat;
   const mine = role === "user";
   return (
     <div className={`flex items-end gap-1.5 ${mine ? "justify-end" : "justify-start"}`}>
@@ -601,7 +596,7 @@ function Bubble({
           type="button"
           onClick={(e) => onTranslate(e.currentTarget)}
           disabled={translateDisabled}
-          aria-label={translation ? "Hide translation" : "Translate"}
+          aria-label={translation ? t.hideTranslation : t.translate}
           aria-pressed={!!translation}
           className={`mb-1 flex h-7 shrink-0 items-center rounded-full border px-2 disabled:opacity-50 ${
             translation
@@ -616,11 +611,11 @@ function Bubble({
         <button
           type="button"
           onClick={onReplay}
-          aria-label={nextReplaySlow ? "Replay slowly" : "Replay"}
+          aria-label={nextReplaySlow ? t.replaySlowly : t.replay}
           className="mb-1 flex h-7 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2 text-xs text-slate-500 hover:bg-slate-50 hover:text-indigo-600"
         >
           <ReplayIcon />
-          {nextReplaySlow && <span>0.75×</span>}
+          {nextReplaySlow && <span>{"0.75×"}</span>}
         </button>
       )}
     </div>
@@ -633,6 +628,7 @@ function Bubble({
  * doesn't display native `title` tooltips.)
  */
 function SpokenText({ words }: { words: WordView[] }) {
+  const t = useMessages().chat;
   return (
     <span>
       {words.map((w, i) => {
@@ -641,7 +637,7 @@ function SpokenText({ words }: { words: WordView[] }) {
           <span key={i}>
             {i > 0 && " "}
             <span
-              aria-label={`${w.text}, ${pct}% confident`}
+              aria-label={t.confidence(w.text, pct)}
               className={`group relative cursor-default ${
                 w.confidence < 0.5
                   ? "underline decoration-rose-300 decoration-wavy decoration-2"
@@ -655,7 +651,7 @@ function SpokenText({ words }: { words: WordView[] }) {
                 role="tooltip"
                 className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 -translate-x-1/2 rounded bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white no-underline opacity-0 shadow transition-opacity group-hover:opacity-100"
               >
-                {pct}% confident
+                {t.confidenceTip(pct)}
               </span>
             </span>
           </span>
@@ -678,6 +674,7 @@ function HandsFreeButton({
   tutorSpeaking: boolean;
   onSendNow: () => void;
 }) {
+  const t = useMessages().chat;
   const [level, setLevel] = useState(0);
   const open = phase === "listening" || phase === "recording";
   useEffect(() => {
@@ -691,14 +688,14 @@ function HandsFreeButton({
 
   const label =
     phase === "recording"
-      ? "Send now"
+      ? t.sendNow
       : phase === "listening"
         ? tutorSpeaking
-          ? "Tutor speaking…"
-          : "Listening…"
+          ? t.tutorSpeaking
+          : t.listening
         : phase === "transcribing"
-          ? "Transcribing…"
-          : "Thinking…";
+          ? t.transcribing
+          : t.thinking;
   return (
     <button
       type="button"

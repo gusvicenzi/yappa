@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMessages } from "../i18n";
 import { api, DEFAULT_OLLAMA_URL, errorMessage, type LlmStatus, type Settings } from "../lib/ipc";
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
  * validates and completes the address (`llm::ollama::normalize_url`).
  */
 export function OllamaAddressSettings({ settings, onSaved }: Props) {
+  const t = useMessages().ollamaAddress;
   const current = settings.llm.ollamaUrl;
   const [draft, setDraft] = useState(current);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export function OllamaAddressSettings({ settings, onSaved }: Props) {
       }}
     >
       <label htmlFor="ollama-address" className="block text-sm font-medium">
-        Ollama address
+        {t.label}
       </label>
       <div className="flex gap-2">
         <input
@@ -65,7 +67,7 @@ export function OllamaAddressSettings({ settings, onSaved }: Props) {
           disabled={busy}
           className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
         >
-          {busy ? "Connecting…" : draft.trim() === current ? "Test" : "Save"}
+          {busy ? t.connecting : draft.trim() === current ? t.test : t.save}
         </button>
       </div>
       {current !== DEFAULT_OLLAMA_URL && (
@@ -75,29 +77,23 @@ export function OllamaAddressSettings({ settings, onSaved }: Props) {
           onClick={() => void save(DEFAULT_OLLAMA_URL)}
           className="text-xs text-indigo-600 hover:underline disabled:opacity-50"
         >
-          Use this computer ({DEFAULT_OLLAMA_URL})
+          {t.useThisComputer(DEFAULT_OLLAMA_URL)}
         </button>
       )}
 
       <div role="status" className="text-sm">
-        {status?.reachable && (
-          <p className="text-emerald-700">
-            ✓ Connected. {status.modelCount} chat {status.modelCount === 1 ? "model" : "models"}{" "}
-            found.
-          </p>
-        )}
+        {status?.reachable && <p className="text-emerald-700">{t.connected(status.modelCount)}</p>}
         {status && !status.reachable && (
-          <p className="text-amber-800">Saved, but there&apos;s no answer yet. {status.error}</p>
+          <p className="text-amber-800">{t.noAnswer(status.error ?? "")}</p>
         )}
         {error && <p className="text-red-700">{error}</p>}
       </div>
 
       <p className="text-xs text-slate-500">
-        To use Ollama on another computer, enter its IP and port, for example{" "}
-        <code className="font-mono">192.168.1.50:11434</code>. Start Ollama there with{" "}
-        <code className="font-mono">OLLAMA_HOST=0.0.0.0</code> so it accepts connections. Your
-        conversations are sent to that computer, unencrypted unless the address starts with https,
-        so only use a server and network you trust. Phonon voices come from it too.
+        {t.help(
+          <code className="font-mono">{"192.168.1.50:11434"}</code>,
+          <code className="font-mono">{"OLLAMA_HOST=0.0.0.0"}</code>,
+        )}
       </p>
     </form>
   );

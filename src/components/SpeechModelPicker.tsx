@@ -7,6 +7,7 @@ import {
   type ModelKind,
   type ModelStatus,
 } from "../lib/ipc";
+import { useMessages } from "../i18n";
 import { formatBytes } from "../lib/format";
 import { LicenseDialog } from "./LicenseDialog";
 
@@ -19,6 +20,7 @@ interface Props {
 
 /** Model list of one kind: pick an installed model, or accept a license and download one. */
 export function SpeechModelPicker({ kind = "stt", selected, onSelect }: Props) {
+  const t = useMessages().models;
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [licenseFor, setLicenseFor] = useState<ModelStatus | null>(null);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
@@ -102,8 +104,8 @@ export function SpeechModelPicker({ kind = "stt", selected, onSelect }: Props) {
                   {downloading
                     ? `${Math.round((100 * (progress?.downloaded ?? 0)) / (progress?.total || 1))}%`
                     : m.installed
-                      ? "Installed"
-                      : "Download"}
+                      ? t.installed
+                      : t.download}
                 </span>
               </button>
             </li>
@@ -113,9 +115,7 @@ export function SpeechModelPicker({ kind = "stt", selected, onSelect }: Props) {
       {kind === "stt" &&
         models.length > 0 &&
         !models.some((m) => m.id === selected && m.installed) && (
-          <p className="text-xs text-amber-700">
-            Download a speech model to use the microphone. Text chat works without one.
-          </p>
+          <p className="text-xs text-amber-700">{t.needSpeechModel}</p>
         )}
       {error && <p className="text-sm text-red-700">{error}</p>}
 

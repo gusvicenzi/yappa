@@ -264,7 +264,7 @@ export function SetupWizard({ settings, profile, supported, onDone, onSettingsCh
                   <p>
                     {t.installModel(Math.floor(preset.llmMaxBillions))}
                     <code className="mt-1 block rounded bg-white/70 px-2 py-1 font-mono text-xs select-all">
-                      ollama pull &lt;model&gt;
+                      {"ollama pull <model>"}
                     </code>
                   </p>
                   <button

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useMessages } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
 
 /**
@@ -7,6 +8,7 @@ import { api, errorMessage } from "../lib/ipc";
  * one is saved, never the key itself.
  */
 export function CloudVoicesSettings() {
+  const t = useMessages().cloudVoices;
   const [saved, setSaved] = useState<boolean | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -37,25 +39,20 @@ export function CloudVoicesSettings() {
 
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-medium">Google Cloud voices</h3>
-      <p className="text-xs text-slate-500">
-        Natural voices for every language, including Italian. Optional: once a key is saved, pick
-        &quot;Google Cloud&quot; for a language under Languages. Only the tutor&apos;s replies in
-        those languages are sent to Google. The free tier covers about 1 million characters a month
-        of Chirp 3 HD voices.
-      </p>
+      <h3 className="text-sm font-medium">{t.title}</h3>
+      <p className="text-xs text-slate-500">{t.intro}</p>
 
       {saved === null && !error ? (
-        <p className="text-sm text-slate-500">Checking the keychain…</p>
+        <p className="text-sm text-slate-500">{t.checking}</p>
       ) : saved && !editing ? (
         <div className="flex items-center gap-3 text-sm">
-          <span className="text-emerald-700">✓ API key saved in your keychain</span>
+          <span className="text-emerald-700">{t.saved}</span>
           <button
             type="button"
             onClick={() => setEditing(true)}
             className="text-xs text-indigo-600 hover:underline"
           >
-            Replace
+            {t.replace}
           </button>
           <button
             type="button"
@@ -63,7 +60,7 @@ export function CloudVoicesSettings() {
             onClick={() => void save(null)}
             className="text-xs text-red-700 hover:underline disabled:opacity-50"
           >
-            Remove
+            {t.remove}
           </button>
         </div>
       ) : (
@@ -78,8 +75,8 @@ export function CloudVoicesSettings() {
             type="password"
             autoComplete="off"
             spellCheck={false}
-            aria-label="Google Cloud API key"
-            placeholder="Paste your API key"
+            aria-label={t.keyLabel}
+            placeholder={t.keyPlaceholder}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-1.5 font-mono text-sm"
@@ -89,7 +86,7 @@ export function CloudVoicesSettings() {
             disabled={busy || !draft.trim()}
             className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
-            Save
+            {t.save}
           </button>
           {saved && (
             <button
@@ -100,7 +97,7 @@ export function CloudVoicesSettings() {
               }}
               className="rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
             >
-              Cancel
+              {t.cancel}
             </button>
           )}
         </form>
@@ -108,15 +105,11 @@ export function CloudVoicesSettings() {
 
       {!saved && (
         <details className="text-xs text-slate-600">
-          <summary className="cursor-pointer text-indigo-600">How to get a key</summary>
+          <summary className="cursor-pointer text-indigo-600">{t.howTo}</summary>
           <ol className="mt-1 list-decimal space-y-0.5 pl-5">
-            <li>In console.cloud.google.com, create a project (billing must be turned on).</li>
-            <li>APIs &amp; Services → Library: enable &quot;Cloud Text-to-Speech API&quot;.</li>
-            <li>
-              APIs &amp; Services → Credentials → Create credentials → API key. Under API
-              restrictions, allow only the Cloud Text-to-Speech API.
-            </li>
-            <li>Paste the key here.</li>
+            {t.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
           </ol>
         </details>
       )}

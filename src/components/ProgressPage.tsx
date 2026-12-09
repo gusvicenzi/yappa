@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { locale, useMessages } from "../i18n";
 import { api, errorMessage, type PatternStatus, type ProgressSummary } from "../lib/ipc";
 import { Flag } from "./flags/Flag";
 import type { SidebarLanguage } from "./Sidebar";
@@ -16,6 +17,7 @@ export function ProgressPage({
   languages: SidebarLanguage[];
   onSelectLanguage: (lang: string) => void;
 }) {
+  const t = useMessages().progress;
   const [data, setData] = useState<ProgressSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,13 +28,13 @@ export function ProgressPage({
       .catch((e: unknown) => setError(errorMessage(e)));
   }, [targetLang]);
 
-  const name = languages.find((l) => l.targetLang === targetLang)?.view.name ?? targetLang;
+  const name = languages.find((l) => l.targetLang === targetLang)?.view.inSentence ?? targetLang;
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Your {name} progress</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t.title(name)}</h1>
         {languages.length > 1 && (
-          <div role="tablist" aria-label="Language" className="flex flex-wrap gap-2">
+          <div role="tablist" aria-label={t.languageTabs} className="flex flex-wrap gap-2">
             {languages.map((l) => {
               const selected = l.targetLang === targetLang;
               return (
@@ -63,6 +65,7 @@ export function ProgressPage({
 }
 
 function ProgressBody({ data, error }: { data: ProgressSummary | null; error: string | null }) {
+  const t = useMessages().progress;
   if (error) {
     return (
       <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -70,17 +73,14 @@ function ProgressBody({ data, error }: { data: ProgressSummary | null; error: st
       </p>
     );
   }
-  if (!data) return <p className="text-sm text-slate-500">Loading…</p>;
+  if (!data) return <p className="text-sm text-slate-500">{t.loading}</p>;
 
   const { totals } = data;
   if (totals.messages === 0) {
     return (
       <div className="flex flex-col items-center gap-2 p-8 text-center">
-        <h2 className="text-xl font-semibold">No progress yet</h2>
-        <p className="max-w-md text-slate-600">
-          Have a conversation with your tutor. Your recurring mistakes, topics and new words will
-          show up here.
-        </p>
+        <h2 className="text-xl font-semibold">{t.emptyTitle}</h2>
+        <p className="max-w-md text-slate-600">{t.emptyBody}</p>
       </div>
     );
   }
@@ -88,46 +88,46 @@ function ProgressBody({ data, error }: { data: ProgressSummary | null; error: st
   return (
     <div className="flex flex-col gap-8">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <Stat label="Conversations" value={totals.sessions} />
-        <Stat label="Messages" value={totals.messages} />
-        <Stat label="Corrections" value={totals.corrections} />
-        <Stat label="Words used" value={totals.words} />
-        <Stat label="Mistakes mastered" value={totals.patternsMastered} />
+        <Stat label={t.stats.sessions} value={totals.sessions} />
+        <Stat label={t.stats.messages} value={totals.messages} />
+        <Stat label={t.stats.corrections} value={totals.corrections} />
+        <Stat label={t.stats.words} value={totals.words} />
+        <Stat label={t.stats.mastered} value={totals.patternsMastered} />
       </div>
 
-      <Section title="Messages per day" note={`last ${CHART_DAYS} days`}>
+      <Section title={t.perDay} note={t.lastDays(CHART_DAYS)}>
         <PracticeChart sessions={data.recentSessions} />
       </Section>
 
-      <Section title="Recurring mistakes" note="most frequent first">
+      <Section title={t.mistakes} note={t.mostFrequent}>
         {data.patterns.length === 0 ? (
-          <Empty>No recurring mistakes so far. Nice!</Empty>
+          <Empty>{t.noMistakes}</Empty>
         ) : (
           <PatternList patterns={data.patterns} />
         )}
       </Section>
 
-      <Section title="Topics you've talked about">
+      <Section title={t.topics}>
         {data.topics.length === 0 ? (
-          <Empty>Topics appear once your messages are checked.</Empty>
+          <Empty>{t.topicsLater}</Empty>
         ) : (
           <ul className="flex flex-wrap gap-2">
-            {data.topics.map((t) => (
+            {data.topics.map((topic) => (
               <li
-                key={t.name}
+                key={topic.name}
                 className="rounded-full border border-slate-200 bg-white px-3 py-1 text-sm"
               >
-                {t.name}
-                <span className="ml-1.5 text-xs text-slate-500">{t.mentions}</span>
+                {topic.name}
+                <span className="ml-1.5 text-xs text-slate-500">{topic.mentions}</span>
               </li>
             ))}
           </ul>
         )}
       </Section>
 
-      <Section title="Words you've used" note="newest first">
+      <Section title={t.words} note={t.newestFirst}>
         {data.recentWords.length === 0 ? (
-          <Empty>Words appear once your messages are checked.</Empty>
+          <Empty>{t.wordsLater}</Empty>
         ) : (
           <ul className="flex flex-wrap gap-1.5">
             {data.recentWords.map((w) => (
@@ -137,7 +137,7 @@ function ProgressBody({ data, error }: { data: ProgressSummary | null; error: st
               >
                 {w.lemma}
                 {w.timesMisused > 0 && (
-                  <span className="ml-1 text-xs text-amber-700">· mixed up {w.timesMisused}×</span>
+                  <span className="ml-1 text-xs text-amber-700">{t.mixedUp(w.timesMisused)}</span>
                 )}
               </li>
             ))}
@@ -173,13 +173,14 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="text-sm text-slate-500">{children}</p>;
 }
 
-const STATUS: Record<PatternStatus, { label: string; icon: string; style: string }> = {
-  active: { label: "Practicing", icon: "●", style: "bg-slate-100 text-slate-700" },
-  improving: { label: "Improving", icon: "↗", style: "bg-sky-50 text-sky-800" },
-  mastered: { label: "Mastered", icon: "✓", style: "bg-emerald-50 text-emerald-800" },
+const STATUS: Record<PatternStatus, { icon: string; style: string }> = {
+  active: { icon: "●", style: "bg-slate-100 text-slate-700" },
+  improving: { icon: "↗", style: "bg-sky-50 text-sky-800" },
+  mastered: { icon: "✓", style: "bg-emerald-50 text-emerald-800" },
 };
 
 function PatternList({ patterns }: { patterns: ProgressSummary["patterns"] }) {
+  const t = useMessages().progress;
   const max = Math.max(...patterns.map((p) => p.occurrences));
   return (
     <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
@@ -198,7 +199,7 @@ function PatternList({ patterns }: { patterns: ProgressSummary["patterns"] }) {
                   />
                 </div>
                 <span className="text-xs text-slate-500 tabular-nums">
-                  {p.occurrences} {p.occurrences === 1 ? "time" : "times"}
+                  {t.times(p.occurrences)}
                 </span>
               </div>
             </div>
@@ -206,7 +207,7 @@ function PatternList({ patterns }: { patterns: ProgressSummary["patterns"] }) {
               className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${status.style}`}
             >
               <span aria-hidden>{status.icon}</span>
-              {status.label}
+              {t.status[p.status]}
             </span>
           </li>
         );
@@ -243,10 +244,11 @@ function bucketByDay(sessions: ProgressSummary["recentSessions"]): Day[] {
   return days;
 }
 
-const fmtDay = (d: Date) => d.toLocaleDateString([], { month: "short", day: "numeric" });
+const fmtDay = (d: Date) => d.toLocaleDateString(locale(), { month: "short", day: "numeric" });
 
 /** Single-series bar chart: learner messages per local day. */
 function PracticeChart({ sessions }: { sessions: ProgressSummary["recentSessions"] }) {
+  const t = useMessages().progress;
   const [hover, setHover] = useState<number | null>(null);
   const days = bucketByDay(sessions);
   const max = Math.max(1, ...days.map((d) => d.messages));
@@ -259,7 +261,7 @@ function PracticeChart({ sessions }: { sessions: ProgressSummary["recentSessions
         <div className="mb-1 text-xs text-slate-400 tabular-nums">{max}</div>
         <div
           role="img"
-          aria-label={`Messages per day over the last ${CHART_DAYS} days, up to ${max} a day`}
+          aria-label={t.chartLabel(CHART_DAYS, max)}
           className="relative flex items-end gap-0.5 border-b border-slate-300"
           style={{ height }}
           onMouseLeave={() => setHover(null)}
@@ -290,17 +292,15 @@ function PracticeChart({ sessions }: { sessions: ProgressSummary["recentSessions
           >
             <div className="font-medium">{fmtDay(hovered.date)}</div>
             {hovered.sessions === 0
-              ? "No practice"
-              : `${hovered.messages} messages · ${hovered.sessions} ${
-                  hovered.sessions === 1 ? "conversation" : "conversations"
-                }`}
+              ? t.noPractice
+              : t.dayDetail(hovered.messages, hovered.sessions)}
           </div>
         )}
       </div>
       <div className="mt-1 flex justify-between text-xs text-slate-400">
         <span>{fmtDay(days[0].date)}</span>
         <span>{fmtDay(days[Math.floor(days.length / 2)].date)}</span>
-        <span>Today</span>
+        <span>{t.today}</span>
       </div>
     </div>
   );
