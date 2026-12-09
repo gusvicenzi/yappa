@@ -24,6 +24,13 @@ import {
   type Settings,
   type SupportedLanguage,
 } from "./lib/ipc";
+import {
+  resolveUiLanguage,
+  setUiLanguage,
+  useMessages,
+  useUiLanguage,
+  type UiLanguage,
+} from "./i18n";
 import { languageView } from "./lib/languages";
 import { toast } from "./lib/toast";
 
@@ -48,6 +55,11 @@ function App() {
   /** A page shown in the main area instead of a conversation. */
   const [page, setPage] = useState<Page | null>(null);
   const llm = useLlmStatus();
+  /** The computer's language; the interface follows it on "system". */
+  const [systemLanguage, setSystemLanguage] = useState<UiLanguage>("en");
+  /** Nothing is drawn until the language is known, so English doesn't flash. */
+  const [loaded, setLoaded] = useState(false);
+  const uiLanguage = useUiLanguage();
 
   const refreshSessions = useCallback(() => {
     api
@@ -57,8 +69,17 @@ function App() {
   }, []);
 
   useEffect(() => {
-    Promise.all([api.getSettings(), api.getProfile(), api.listSessions(), api.listLanguages()])
-      .then(([s, p, list, langs]) => {
+    const system = api.getSystemLanguage().catch((): UiLanguage => "en");
+    Promise.all([
+      api.getSettings(),
+      api.getProfile(),
+      api.listSessions(),
+      api.listLanguages(),
+      system,
+    ])
+      .then(([s, p, list, langs, sys]) => {
+        setUiLanguage(resolveUiLanguage(s.ui.language, sys));
+        setSystemLanguage(sys);
         setSettings(s);
         setProfile(p);
         setSessions(list);
@@ -68,8 +89,15 @@ function App() {
         // deleting the last conversation mustn't open it.
         if (!needsSetup(s) && !s.setup.tutorialSeen && list.length === 0) setTutorial("first");
       })
-      .catch((e: unknown) => toast.error(errorMessage(e)));
+      .catch((e: unknown) => toast.error(errorMessage(e)))
+      .finally(() => setLoaded(true));
   }, []);
+
+  // The interface language changed in setup or Settings.
+  const languagePref = settings?.ui.language;
+  useEffect(() => {
+    if (languagePref) setUiLanguage(resolveUiLanguage(languagePref, systemLanguage));
+  }, [languagePref, systemLanguage]);
 
   // Levels live per language; reload when the active one or its level changes
   // (Settings → Languages changes levels, then reloads both).
@@ -84,8 +112,9 @@ function App() {
   }, [activeLang, activeLevel]);
 
   const languages: SidebarLanguage[] = useMemo(
-    () => learnerLangs.map((l) => ({ ...l, view: languageView(supported, l.targetLang) })),
-    [learnerLangs, supported],
+    () =>
+      learnerLangs.map((l) => ({ ...l, view: languageView(supported, l.targetLang, uiLanguage) })),
+    [learnerLangs, supported, uiLanguage],
   );
   const activeView = activeLang ? languageView(supported, activeLang) : null;
 
@@ -234,6 +263,8 @@ function App() {
     }
   }
 
+  if (!loaded) return <Toaster />;
+
   return (
     <div className="flex h-full bg-slate-50 text-slate-900">
       <Sidebar
@@ -272,7 +303,7 @@ function App() {
             key={active.id}
             sessionId={active.id}
             model={activeModel}
-            languageName={languageView(supported, active.targetLang).name}
+            languageName={languageView(supported, active.targetLang).inSentence}
             targetLang={active.targetLang}
             nativeLang={profile?.nativeLang ?? "und"}
             onOpenSettings={() => setSettingsTab("general")}
@@ -294,7 +325,7 @@ function App() {
           />
         ) : (
           <Welcome
-            languageName={activeView?.name ?? null}
+            languageName={activeView?.inSentence ?? null}
             hasModel={!!settings?.llm.model}
             onNew={() => void newConversation()}
             onOpenSettings={() => setSettingsTab("models")}
@@ -375,20 +406,18 @@ function Welcome({
   onNew: () => void;
   onOpenSettings: () => void;
 }) {
+  const t = useMessages().app;
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-      <h1 className="text-3xl font-semibold">Ready to practice?</h1>
-      <p className="max-w-md text-slate-600">
-        Chat with a friendly tutor{languageName ? ` in ${languageName}` : ""}. Everything runs on
-        your computer.
-      </p>
+      <h1 className="text-3xl font-semibold">{t.welcomeTitle}</h1>
+      <p className="max-w-md text-slate-600">{t.welcomeBody(languageName)}</p>
       {hasModel ? (
         <button
           type="button"
           onClick={onNew}
           className="rounded-md bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500"
         >
-          Start a conversation
+          {t.startConversation}
         </button>
       ) : (
         <button
@@ -396,7 +425,7 @@ function Welcome({
           onClick={onOpenSettings}
           className="rounded-md bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500"
         >
-          Choose a tutor model
+          {t.chooseTutorModel}
         </button>
       )}
     </div>
@@ -415,6 +444,7 @@ function EndedSession({
   onNew: () => void;
   onContinue: () => void;
 }) {
+  const t = useMessages().app;
   const [messages, setMessages] = useState<Message[] | null>(null);
   useEffect(() => {
     api
@@ -432,21 +462,17 @@ function EndedSession({
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-2xl flex-col gap-3">
             {messages?.length === 0 && (
-              <p className="py-12 text-center text-slate-500">
-                Nothing was said in this conversation.
-              </p>
+              <p className="py-12 text-center text-slate-500">{t.nothingSaid}</p>
             )}
             {messages?.some((m) => m.role === "user") && (
               <section className="mb-3 rounded-lg border border-indigo-100 bg-indigo-50/60 px-4 py-3">
                 <h2 className="mb-1 text-xs font-medium tracking-wide text-indigo-800 uppercase">
-                  Summary
+                  {t.summary}
                 </h2>
                 {summary ? (
                   <p className="text-sm leading-relaxed text-slate-800">{summary}</p>
                 ) : (
-                  <p className="text-sm text-slate-500">
-                    The tutor writes a summary a few seconds after a conversation ends.
-                  </p>
+                  <p className="text-sm text-slate-500">{t.summaryPending}</p>
                 )}
               </section>
             )}
@@ -466,14 +492,14 @@ function EndedSession({
           </div>
         </div>
         <div className="border-t border-slate-200 bg-white px-6 py-4 text-center text-sm text-slate-600">
-          This conversation has ended.{" "}
-          <button type="button" onClick={onContinue} className="text-indigo-600 hover:underline">
-            Continue it
-          </button>{" "}
-          or{" "}
-          <button type="button" onClick={onNew} className="text-indigo-600 hover:underline">
-            start a new one
-          </button>
+          {t.ended(
+            <button type="button" onClick={onContinue} className="text-indigo-600 hover:underline">
+              {t.continueIt}
+            </button>,
+            <button type="button" onClick={onNew} className="text-indigo-600 hover:underline">
+              {t.startNewOne}
+            </button>,
+          )}
         </div>
       </div>
       <CorrectionsPanel sessionId={sessionId} messages={messages ?? []} />

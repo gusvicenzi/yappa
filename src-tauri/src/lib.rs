@@ -5,6 +5,7 @@ mod engines;
 mod error;
 mod hardware;
 mod llm;
+mod locale;
 mod menu;
 mod models;
 mod secrets;
@@ -111,6 +112,7 @@ pub fn run() {
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::app::get_app_info,
+            commands::app::get_system_language,
             commands::secrets::cloud_key_status,
             commands::secrets::set_cloud_key,
             commands::settings::get_settings,

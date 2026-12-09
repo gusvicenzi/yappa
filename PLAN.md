@@ -216,12 +216,27 @@ Goal: a new learner sees how to talk, replay, translate and read feedback before
 
 **Try it:** on a fresh install, skip setup and skip the tutorial. Restart: it stays closed. Open it again from Settings → General → Show tutorial.
 
+## M15 — Interface in other languages
+
+Goal: a learner can use Yappa in Brazilian Portuguese, not only English. The tutor, saved corrections and summaries don't change. Adding Spanish, Italian or German later means one message file plus catalog entries, with no component changes.
+
+- [x] **M15.1** `ui.language` setting ("system", "en", "pt-BR"; no migration), the computer's language from Rust (`sys-locale`, `get_system_language`), and `src/i18n/` with one typed message file per language.
+- [ ] **M15.2** Setup, tutorial and Settings in both languages, with an "Interface language" picker in setup and Settings → General. Language names come from `Intl.DisplayNames`.
+- [ ] **M15.3** Every other screen, dates and numbers in the interface language, and an ESLint rule against text written directly in JSX.
+- [ ] **M15.4** Errors the learner can fix come from Rust as a code plus values (`AppError::User`), and the frontend writes the sentence.
+- [ ] **M15.5** Model, preset and starter mistake descriptions from a per-language catalog (`src/i18n/catalog/`), checked by a Rust test.
+- [ ] **M15.6** The macOS menu in the interface language, and translated permission prompts (`InfoPlist.strings`).
+- [ ] **M15.7** `/showcase.html?lang=pt-BR` and docs.
+- [ ] **M15.8** 🙋 Review the Portuguese texts, and try a bundled build on a Mac set to Portuguese.
+
+**Try it:** Settings → General → Interface language → Português (Brasil). Everything switches at once, and stays after a restart.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.
 - Windows support: TTS via sherpa-onnx (Kokoro/Piper). ⚠️ The espeak-ng GPL issue must be resolved first (see ARCHITECTURE.md). Windows `SystemTts` through WinRT `SpeechSynthesizer` (the `windows` crate, OS voices, no GPL) is the simpler path for es/pt/it.
 - In-process `SystemTts` via `objc2-avf-audio` (`AVSpeechSynthesizer::writeUtterance_toBufferCallback`) to drop the 0.4 s `say` startup. Forum reports say the callback sometimes never fires, so it needs a spike first.
-- `pt-PT` and `es-ES`/`es-MX` as separate packs; a localized UI (the interface itself in pt/es/it).
+- `pt-PT` and `es-ES`/`es-MX` as separate packs; the interface in Spanish, Italian and German (M15 did English and Brazilian Portuguese).
 - An open multilingual neural TTS once a license-clean option exists (Phonon 40M is CC BY-NC with no Italian; Supertonic 3 is OpenRAIL-M and its vendor is reportedly winding down).
 - Barge-in on laptop speakers on Windows: the `Communications` audio category gives system AEC (or reuse the software AEC3 path if M7.2 picks it). macOS is M7.
 - Ollama audio-input STT (your local `nemotron-3.5-bolt` advertises an `audio` capability).

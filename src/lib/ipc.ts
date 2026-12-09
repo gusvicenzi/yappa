@@ -2,6 +2,7 @@
 // Keep these types in sync with the Rust structs (serde camelCase).
 
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { UiLanguage, UiLanguagePref } from "../i18n";
 
 /** Error shape for every rejected command (Rust `AppError`). */
 export interface AppError {
@@ -107,6 +108,8 @@ export interface Settings {
   analysis: { explanationLanguage: ExplanationLanguage };
   /** Rust `TutorSettings`. `creativity` is 1 (predictable) to 5 (creative). */
   tutor: { creativity: number };
+  /** Rust `UiSettings` (M15): "system" follows the computer's language. */
+  ui: { language: UiLanguagePref };
 }
 
 /**
@@ -419,6 +422,8 @@ export interface AnalysisReady {
 
 export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  /** The computer's language, as far as the interface is translated. */
+  getSystemLanguage: () => invoke<UiLanguage>("get_system_language"),
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
   listLlmModels: () => invoke<ModelInfo[]>("list_llm_models"),

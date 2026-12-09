@@ -57,6 +57,7 @@ let settings: Settings = {
   audio: { inputDevice: null },
   analysis: { explanationLanguage: "auto" },
   tutor: { creativity: 3 },
+  ui: { language: "system" },
 };
 
 let profile: Profile = {
@@ -621,6 +622,9 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
   const chatById = (id: unknown) => CHATS.find((c) => c.id === id);
 
   switch (cmd) {
+    case "get_system_language":
+      // `?lang=pt-BR` shows the interface in Portuguese.
+      return new URLSearchParams(location.search).get("lang") === "pt-BR" ? "pt-BR" : "en";
     case "get_app_info":
       return {
         version: "0.1.0",

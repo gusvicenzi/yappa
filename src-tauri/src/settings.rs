@@ -35,6 +35,26 @@ pub struct Settings {
     /// Correction analysis and summaries (M6.8).
     pub analysis: AnalysisSettings,
     pub tutor: TutorSettings,
+    /// The interface itself (M15).
+    pub ui: UiSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UiSettings {
+    /// The interface language; `System` follows the computer's.
+    pub language: UiLanguagePref,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiLanguagePref {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "pt-BR")]
+    PortugueseBr,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +209,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "audio" => serde_json::from_str(&json).map(|v| s.audio = v),
             "analysis" => serde_json::from_str(&json).map(|v| s.analysis = v),
             "tutor" => serde_json::from_str(&json).map(|v| s.tutor = v),
+            "ui" => serde_json::from_str(&json).map(|v| s.ui = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -240,6 +261,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("audio", serde_json::to_string(&s.audio)?),
         ("analysis", serde_json::to_string(&s.analysis)?),
         ("tutor", serde_json::to_string(&s.tutor)?),
+        ("ui", serde_json::to_string(&s.ui)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;
@@ -286,9 +308,28 @@ mod tests {
         s.analysis.explanation_language = ExplanationLanguage::Native;
         s.tts.voice_by_lang.insert("es".into(), "Paulina".into());
         s.tutor.creativity = 5;
+        s.ui.language = UiLanguagePref::PortugueseBr;
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);
+    }
+
+    #[tokio::test]
+    async fn interface_language_is_stored_as_its_code() {
+        let pool = db::connect_in_memory().await.unwrap();
+        let mut s = Settings::default();
+        assert_eq!(
+            s.ui.language,
+            UiLanguagePref::System,
+            "old installs follow the computer"
+        );
+        s.ui.language = UiLanguagePref::PortugueseBr;
+        save(&pool, &s).await.unwrap();
+        let (json,): (String,) = sqlx::query_as("SELECT value_json FROM settings WHERE key = 'ui'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(json, r#"{"language":"pt-BR"}"#);
     }
 
     #[test]
