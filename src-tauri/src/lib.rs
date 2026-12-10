@@ -104,11 +104,13 @@ pub fn run() {
             // `setup` is synchronous, so we block once at startup to open the
             // DB and run migrations before any command can use it.
             let state = tauri::async_runtime::block_on(init_state(app.handle()))?;
-            start_analysis_worker(app.handle(), &state);
             let ui = tauri::async_runtime::block_on(settings::load(&state.db))
                 .map(|s| s.ui.language)
                 .unwrap_or_default();
+            // Managed before the worker starts: its first batch reads
+            // `AppState` right away, and `state()` panics if it isn't there.
             app.manage(state);
+            start_analysis_worker(app.handle(), &app.state::<AppState>());
             menu::install(app.handle(), locale::resolve(ui))?;
             Ok(())
         })

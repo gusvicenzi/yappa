@@ -189,6 +189,8 @@ export interface VadSettings {
   minSpeechMs: number;
   /** Silence this long ends the utterance. */
   endSilenceMs: number;
+  /** An utterance ends after this long even without a pause (noise). */
+  maxSpeechMs: number;
   /** Listen continuously; the turn ends when the learner stops talking. */
   handsFree: boolean;
   /** Hands-free: talking over the tutor stops it and starts a new turn. */

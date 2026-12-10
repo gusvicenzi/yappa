@@ -48,6 +48,7 @@ let settings: Settings = {
     endThreshold: 0.35,
     minSpeechMs: 250,
     endSilenceMs: 900,
+    maxSpeechMs: 30000,
     handsFree: true,
     bargeIn: true,
     bargeInThreshold: 0.8,

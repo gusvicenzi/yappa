@@ -331,9 +331,12 @@ export function ChatView({
     return () => clearTimeout(timer);
   }, [handsFree, phase, startListening]);
 
-  // Switching hands-free off while the mic waits closes it.
+  // Switching hands-free off closes the mic, also mid-sentence: without
+  // hands-free nothing would end that turn, and the learner may be switching
+  // off because noise kept it open. What was heard is dropped.
   useEffect(() => {
-    if (!handsFree && phaseRef.current === "listening") {
+    const now = phaseRef.current;
+    if (!handsFree && (now === "listening" || now === "recording")) {
       void api.cancelRecording().catch(() => {});
       setPhase("idle");
     }
