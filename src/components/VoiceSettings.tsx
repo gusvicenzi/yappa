@@ -8,6 +8,7 @@ import {
   type SupportedLanguage,
   type TtsInfo,
 } from "../lib/ipc";
+import { locale as lang, useMessages } from "../i18n";
 import { languageView } from "../lib/languages";
 
 interface Props {
@@ -23,6 +24,7 @@ interface Props {
  * supports speed. Routing: Rust `tts::router`.
  */
 export function VoiceSettings({ settings, onSave, only }: Props) {
+  const t = useMessages().voices;
   const tts = settings.tts;
   const [langs, setLangs] = useState<LearnerLanguage[]>([]);
   const [supported, setSupported] = useState<SupportedLanguage[]>([]);
@@ -154,7 +156,7 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
                 <div className="flex items-center gap-2">
                   {info && info.engines.length > 1 && (
                     <select
-                      aria-label={`Voice engine for ${lang.name}`}
+                      aria-label={t.engineFor(lang.inSentence)}
                       value={info.engine}
                       onChange={(e) => pickEngine(code, e.target.value)}
                       className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
@@ -171,12 +173,12 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
                     <>
                       <select
                         id={`voice-${code}`}
-                        aria-label={`Voice for ${lang.name}`}
+                        aria-label={t.voiceFor(lang.inSentence)}
                         value={tts.voiceByLang[code] ?? ""}
                         onChange={(e) => pickVoice(code, e.target.value)}
                         className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
                       >
-                        <option value="">Default</option>
+                        <option value="">{t.default}</option>
                         {info.voices.map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.name}
@@ -188,10 +190,10 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
                         onClick={() => togglePreview(code)}
                         aria-label={
                           previewing === code
-                            ? `Stop the ${lang.name} voice preview`
-                            : `Play the ${lang.name} voice preview`
+                            ? t.stopPreview(lang.inSentence)
+                            : t.playPreview(lang.inSentence)
                         }
-                        title={previewing === code ? "Stop" : "Hear this voice"}
+                        title={previewing === code ? t.stop : t.hear}
                         className="w-8 shrink-0 rounded-md border border-slate-300 py-1 text-sm hover:bg-slate-50"
                       >
                         {previewing === code ? "■" : "▶"}
@@ -200,9 +202,9 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
                   )}
                 </div>
                 {!info ? (
-                  <p className="text-xs text-slate-500">Loading voices…</p>
+                  <p className="text-xs text-slate-500">{t.loading}</p>
                 ) : (
-                  info.error && <p className="text-xs text-amber-700">{info.error}</p>
+                  info.error && <p className="text-xs text-amber-700">{errorMessage(info.error)}</p>
                 )}
               </div>
             );
@@ -213,7 +215,7 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
       {anySpeed && (
         <div className="space-y-1">
           <label htmlFor="speed" className="text-sm font-medium">
-            Speed · {tts.speed.toFixed(1)}×
+            {t.speed(tts.speed.toLocaleString(lang(), { minimumFractionDigits: 1 }))}
           </label>
           <input
             id="speed"
@@ -225,12 +227,10 @@ export function VoiceSettings({ settings, onSave, only }: Props) {
             onChange={(e) => void onSave({ ...tts, speed: Number(e.target.value) })}
             className="w-full"
           />
-          <p className="text-xs text-slate-500">Only for voices that support speed changes.</p>
+          <p className="text-xs text-slate-500">{t.speedHint}</p>
         </div>
       )}
-      {previewError && (
-        <p className="text-sm text-amber-800">Couldn&apos;t play the preview: {previewError}</p>
-      )}
+      {previewError && <p className="text-sm text-amber-800">{t.previewFailed(previewError)}</p>}
     </div>
   );
 }

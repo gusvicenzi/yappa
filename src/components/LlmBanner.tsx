@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage, type LlmStatus } from "../lib/ipc";
+import { useMessages } from "../i18n";
+import { api, errorMessage, isAppError, type LlmStatus } from "../lib/ipc";
 
 /** How often to re-check while the provider is down, so the banner clears
  *  on its own once the learner starts Ollama. */
@@ -19,7 +20,10 @@ export function useLlmStatus() {
       setStatus(await api.checkLlm());
     } catch (e) {
       // `check_llm` never fails on its own; this is an IPC-level problem.
-      setStatus({ provider: "", reachable: false, modelCount: 0, error: errorMessage(e) });
+      const error = isAppError(e)
+        ? e
+        : { kind: "tauri" as const, message: e instanceof Error ? e.message : String(e) };
+      setStatus({ provider: "", reachable: false, modelCount: 0, error });
     } finally {
       setChecking(false);
     }
@@ -56,8 +60,10 @@ export function LlmBanner({
   checking: boolean;
   onRetry: () => void;
 }) {
+  const t = useMessages().llmBanner;
+  const m = useMessages().common;
   if (!status || status.reachable) return null;
-  const name = status.provider === "ollama" ? "Ollama" : "The tutor model";
+  const name = status.provider === "ollama" ? "Ollama" : null;
 
   return (
     <div
@@ -65,8 +71,8 @@ export function LlmBanner({
       className="flex items-start gap-3 border-b border-amber-200 bg-amber-50 px-6 py-3 text-sm text-amber-900"
     >
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{name} isn't reachable, so the tutor can't reply.</p>
-        {status.error && <p className="mt-0.5 text-amber-800">{status.error}</p>}
+        <p className="font-medium">{t.unreachable(name)}</p>
+        {status.error && <p className="mt-0.5 text-amber-800">{errorMessage(status.error)}</p>}
       </div>
       <button
         type="button"
@@ -74,7 +80,7 @@ export function LlmBanner({
         disabled={checking}
         className="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1 font-medium hover:bg-amber-100 disabled:opacity-60"
       >
-        {checking ? "Checking…" : "Retry"}
+        {checking ? t.checking : m.retry}
       </button>
     </div>
   );

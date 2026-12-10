@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{TtsEngine, TtsOptions};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::settings::TtsSettings;
 use crate::tutor::language::LanguagePack;
 
@@ -55,15 +55,18 @@ impl TtsRouter {
     /// The engine that speaks `pack`, or why there is none.
     pub fn engine_for(&self, pack: &LanguagePack) -> AppResult<Arc<dyn TtsEngine>> {
         let id = self.engine_id(pack);
-        let engine =
-            self.engines.iter().find(|e| e.id() == id).ok_or_else(|| {
-                no_voice(pack, &format!("the \"{id}\" voice engine isn't available"))
-            })?;
+        let engine = self.engines.iter().find(|e| e.id() == id).ok_or_else(|| {
+            AppError::from(UserError::VoiceEngineUnavailable {
+                language: pack.code.into(),
+                engine: id.clone(),
+            })
+        })?;
         if !engine.speaks(pack.code) {
-            return Err(no_voice(
-                pack,
-                &format!("{} only speaks other languages", engine.name()),
-            ));
+            return Err(UserError::VoiceEngineOtherLanguages {
+                language: pack.code.into(),
+                engine: engine.name().into(),
+            }
+            .into());
         }
         Ok(engine.clone())
     }
@@ -76,13 +79,6 @@ impl TtsRouter {
             .cloned()
             .collect()
     }
-}
-
-fn no_voice(pack: &LanguagePack, why: &str) -> AppError {
-    AppError::Invalid(format!(
-        "No voice for {} yet: {why}. Replies are shown as text.",
-        pack.name
-    ))
 }
 
 /// Synthesis options for `pack` on `engine`: the learner's voice for that

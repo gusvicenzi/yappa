@@ -14,7 +14,7 @@ use crate::audio::resample::{WHISPER_SAMPLE_RATE, resample_mono};
 use crate::db::messages::{self, AnalysisStatus, Message, NewMessage, Role};
 use crate::db::profiles;
 use crate::db::sessions::{self, Session};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
 use crate::settings;
 use crate::stt::{SttEngine, Word};
@@ -231,10 +231,7 @@ async fn stream_reply(
     // cleaned of any markdown/emojis the model added despite the prompt.
     let reply = sanitize::plain_text(&reply);
     if reply.is_empty() {
-        return Err(AppError::Engine {
-            engine: llm.id().into(),
-            message: "the model returned an empty reply".into(),
-        });
+        return Err(UserError::EmptyReply.into());
     }
 
     // `latency_ms` = time to the first token: what the learner feels as the

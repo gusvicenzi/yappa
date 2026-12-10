@@ -9,6 +9,7 @@ import {
   type Settings,
   type SupportedLanguage,
 } from "../lib/ipc";
+import { useMessages } from "../i18n";
 import { languageView, supportsLanguage } from "../lib/languages";
 import { formatBytes } from "../lib/format";
 import { LicenseDialog } from "./LicenseDialog";
@@ -20,19 +21,13 @@ interface Props {
   only: string;
 }
 
-const SOURCE_NOTES: Record<LanguageSpeechModel["source"], string> = {
-  language: "Your pick for this language.",
-  global: "Your default model.",
-  preset: "Picked for your computer.",
-  installed: "Already downloaded.",
-};
-
 /**
  * Settings → Languages: which Whisper model understands one of the learner's
  * languages (Rust `stt::resolve_model`), with an override and a download
  * button when the model isn't there yet.
  */
 export function LanguageSpeechModels({ settings, onSave, only }: Props) {
+  const t = useMessages().speechModels;
   const [rows, setRows] = useState<LanguageSpeechModel[]>([]);
   const [supported, setSupported] = useState<SupportedLanguage[]>([]);
   const [catalog, setCatalog] = useState<ModelStatus[]>([]);
@@ -101,23 +96,23 @@ export function LanguageSpeechModels({ settings, onSave, only }: Props) {
               <div className="flex items-center gap-2">
                 <select
                   id={`stt-${row.targetLang}`}
-                  aria-label={`Speech model for ${lang.name}`}
+                  aria-label={t.modelFor(lang.inSentence)}
                   value={settings.stt.modelByLang[row.targetLang] ?? ""}
                   onChange={(e) => pick(row.targetLang, e.target.value)}
                   className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
                 >
-                  <option value="">Automatic</option>
+                  <option value="">{t.automatic}</option>
                   {options.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
-                      {m.installed ? "" : " (not downloaded)"}
+                      {m.installed ? "" : t.notDownloaded}
                     </option>
                   ))}
                 </select>
               </div>
               <p className="flex items-center gap-2 text-xs text-slate-500">
                 <span className="flex-1">
-                  Uses {row.name}. {SOURCE_NOTES[row.source]}
+                  {t.uses(row.name)} {t.sources[row.source]}
                 </span>
                 {!row.installed && model && (
                   <button
@@ -128,14 +123,12 @@ export function LanguageSpeechModels({ settings, onSave, only }: Props) {
                   >
                     {downloading && progress
                       ? `${Math.round((100 * progress.downloaded) / (progress.total || 1))}%`
-                      : `Download · ${formatBytes(model.sizeBytes)}`}
+                      : t.download(formatBytes(model.sizeBytes))}
                   </button>
                 )}
               </p>
               {!row.installed && (
-                <p className="text-xs text-amber-700">
-                  Download it to talk in {lang.name}. Text chat works without it.
-                </p>
+                <p className="text-xs text-amber-700">{t.downloadToTalk(lang.inSentence)}</p>
               )}
             </div>
           );

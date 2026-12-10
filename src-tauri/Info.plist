@@ -2,7 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Languages with translated permission prompts (locales/*.lproj). -->
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>pt-BR</string>
+  </array>
   <key>NSMicrophoneUsageDescription</key>
   <string>Yappa listens while you hold the talk button so it can transcribe what you say. Audio is processed on this Mac.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Yappa connects to Ollama on another computer when you set its address in Settings.</string>
 </dict>
 </plist>

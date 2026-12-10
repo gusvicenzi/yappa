@@ -26,3 +26,10 @@ pub async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> AppResu
         profile: profiles::ensure_default(&state.db).await?,
     })
 }
+
+/// The computer's language, as far as the interface is translated (M15).
+/// The webview's `navigator.language` can differ from it in a bundled app.
+#[tauri::command]
+pub fn get_system_language() -> crate::locale::UiLanguage {
+    crate::locale::system()
+}

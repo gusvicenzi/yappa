@@ -11,7 +11,7 @@ use sqlx::SqlitePool;
 use crate::db::messages::{self, Role};
 use crate::db::profiles::{self, Profile};
 use crate::db::sessions;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::llm::{ChatMessage, ChatRequest, ChatRole, LlmProvider};
 use crate::tutor::prompt;
 
@@ -85,10 +85,6 @@ async fn ask(
     text: String,
     max_tokens: u32,
 ) -> AppResult<String> {
-    let engine_err = |message: String| AppError::Engine {
-        engine: llm.id().into(),
-        message,
-    };
     let req = ChatRequest {
         model,
         messages: vec![
@@ -112,16 +108,16 @@ async fn ask(
     });
     let value = tokio::time::timeout(DEADLINE, llm.chat_json(req, schema))
         .await
-        .map_err(|_| engine_err("the translation took too long and was stopped".into()))?
+        .map_err(|_| UserError::TranslationTimeout)?
         .map_err(|e| match e {
-            AppError::Json(_) => engine_err("the model gave an unusable translation".into()),
+            AppError::Json(_) => UserError::TranslationFailed.into(),
             other => other,
         })?;
     let translation = serde_json::from_value::<Reply>(value)
         .map(|r| r.translation.trim().to_string())
         .unwrap_or_default();
     if translation.is_empty() {
-        return Err(engine_err("the model returned no translation".into()));
+        return Err(UserError::TranslationFailed.into());
     }
     Ok(translation)
 }

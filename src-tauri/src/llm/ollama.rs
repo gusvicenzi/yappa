@@ -13,13 +13,84 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::io::StreamReader;
 
 use super::{ChatDelta, ChatMessage, ChatRequest, ChatStream, LlmProvider, ModelInfo};
-use crate::error::{AppError, AppResult};
+use crate::error::{AddressProblem, AppError, AppResult, UserError};
 
 pub const ID: &str = "ollama";
 
 /// How long Ollama keeps the model in memory after a request. A practice
 /// session has pauses between turns, so keep it warm longer than the 5m default.
 const KEEP_ALIVE: &str = "30m";
+
+/// Where Ollama listens unless the learner sets another address.
+pub const DEFAULT_URL: &str = "http://localhost:11434";
+const DEFAULT_PORT: u16 = 11434;
+
+/// Turn what the learner typed in Settings into a base URL.
+///
+/// Follows Ollama's own `OLLAMA_HOST` rules: `192.168.1.50` and
+/// `192.168.1.50:8080` mean plain HTTP with port 11434 unless one is given,
+/// while a full URL keeps its scheme's default port (a reverse proxy on
+/// `https://…`). Empty means the default address.
+pub fn normalize_url(input: &str) -> AppResult<String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(DEFAULT_URL.into());
+    }
+    let invalid = |problem| AppError::from(UserError::OllamaAddress { problem });
+    let has_scheme = input.contains("://");
+    let full = if has_scheme {
+        input.to_string()
+    } else {
+        format!("http://{input}")
+    };
+    let mut url = reqwest::Url::parse(&full).map_err(|_| invalid(AddressProblem::Format))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(invalid(AddressProblem::Scheme));
+    }
+    // Settings are stored in plain text, so no secrets in here.
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid(AddressProblem::Credentials));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(invalid(AddressProblem::Query));
+    }
+    // `url.port()` is also `None` for an explicit ":80", so check the text.
+    if !has_scheme && !has_port(input) {
+        url.set_port(Some(DEFAULT_PORT))
+            .map_err(|()| invalid(AddressProblem::Port))?;
+    }
+    Ok(url.as_str().trim_end_matches('/').to_string())
+}
+
+/// Does `host[:port][/path]` name a port? The colons inside an IPv6 address
+/// (`[::1]`) don't count.
+fn has_port(address: &str) -> bool {
+    let host = address.split('/').next().unwrap_or_default();
+    let after_ipv6 = host.rsplit(']').next().unwrap_or_default();
+    after_ipv6
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| !port.is_empty())
+}
+
+/// Why a connection to `base_url` failed, with what to try. Shared with
+/// `OllamaTts`.
+pub(crate) fn unreachable_error(base_url: &str) -> AppError {
+    let local = reqwest::Url::parse(base_url).is_ok_and(|url| {
+        matches!(
+            url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0")
+        )
+    });
+    let url = base_url.to_string();
+    if local {
+        return UserError::OllamaNotRunning { url }.into();
+    }
+    UserError::OllamaUnreachable {
+        url,
+        local_network: cfg!(target_os = "macos"),
+    }
+    .into()
+}
 
 pub struct OllamaProvider {
     client: reqwest::Client,
@@ -46,13 +117,10 @@ impl OllamaProvider {
     }
 
     /// Turn a transport error into a friendly message (the common case is
-    /// simply that Ollama isn't running).
+    /// simply that Ollama isn't running, or a wrong address).
     fn transport_err(&self, e: reqwest::Error) -> AppError {
         if e.is_connect() {
-            engine_err(format!(
-                "Ollama isn't running at {}. Open the Ollama app or run `ollama serve`.",
-                self.base_url
-            ))
+            unreachable_error(&self.base_url)
         } else if e.is_timeout() {
             engine_err(format!("request to Ollama timed out: {e}"))
         } else {
@@ -402,6 +470,62 @@ mod tests {
         let err = p.list_models().await.unwrap_err();
         assert_eq!(err.kind(), "engine");
         assert!(err.to_string().contains("isn't running"), "{err}");
+    }
+
+    #[test]
+    fn normalizes_addresses() {
+        for (input, expected) in [
+            ("", DEFAULT_URL),
+            ("  ", DEFAULT_URL),
+            (DEFAULT_URL, DEFAULT_URL),
+            ("http://localhost:11434/", DEFAULT_URL),
+            ("localhost", DEFAULT_URL),
+            (" 192.168.1.50 ", "http://192.168.1.50:11434"),
+            ("192.168.1.50:8080", "http://192.168.1.50:8080"),
+            ("my-server.local/", "http://my-server.local:11434"),
+            // An explicit port 80 is kept (URLs leave it out).
+            ("192.168.1.50:80", "http://192.168.1.50"),
+            ("[::1]", "http://[::1]:11434"),
+            ("[::1]:8080", "http://[::1]:8080"),
+            // Full URLs keep their scheme's port, and a proxy's path.
+            (
+                "https://ai.example.com/ollama/",
+                "https://ai.example.com/ollama",
+            ),
+        ] {
+            assert_eq!(normalize_url(input).unwrap(), expected, "{input:?}");
+            // Saving other settings normalizes again: it must not drift.
+            assert_eq!(normalize_url(expected).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_bad_addresses() {
+        for input in [
+            "192.168.1.50:99999",
+            "192.168.1.50:abc",
+            "my server",
+            "http://",
+            "ftp://192.168.1.50",
+            "http://me:secret@192.168.1.50",
+            "me@192.168.1.50",
+            "192.168.1.50?x=1",
+        ] {
+            let err = normalize_url(input).expect_err(input);
+            assert_eq!(err.kind(), "invalid");
+            assert!(!err.to_string().contains("secret"));
+        }
+    }
+
+    #[test]
+    fn unreachable_message_fits_the_address() {
+        assert!(
+            unreachable_error(DEFAULT_URL)
+                .to_string()
+                .contains("isn't running")
+        );
+        let remote = unreachable_error("http://192.168.1.50:11434").to_string();
+        assert!(remote.contains("OLLAMA_HOST"), "{remote}");
     }
 
     /// Runs against a real local Ollama: `cargo test -- --ignored`.

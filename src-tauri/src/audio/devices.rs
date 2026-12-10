@@ -13,7 +13,7 @@ use std::str::FromStr;
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::Serialize;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 
 /// One microphone, as shown in Settings.
 #[derive(Debug, Clone, Serialize)]
@@ -63,7 +63,7 @@ pub fn resolve_input(chosen: Option<&str>) -> AppResult<cpal::Device> {
         }
     }
     host.default_input_device()
-        .ok_or_else(|| device_err("no microphone found"))
+        .ok_or_else(|| UserError::MicrophoneNotFound.into())
 }
 
 /// Does `chosen` (a settings mic id, `None` = default) resolve to the

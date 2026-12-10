@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useMessages } from "../i18n";
 import type { VadState } from "../lib/ipc";
 
 /** Recordings shorter than this are treated as accidental taps. */
@@ -15,10 +16,11 @@ interface Props {
 
 /**
  * Hold-to-talk: press and hold the button, or hold Space while the text box
- * isn't focused. Releasing sends; a very short tap or losing window focus
+ * isn't focused and no dialog is open. Releasing sends; a very short tap or losing window focus
  * cancels.
  */
 export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: Props) {
+  const t = useMessages().pushToTalk;
   const [level, setLevel] = useState(0);
   /** Voice detection heard speech (only when its model is installed). */
   const [speaking, setSpeaking] = useState(false);
@@ -69,13 +71,18 @@ export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: P
       t instanceof HTMLElement &&
       (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable);
 
+    // Over the chat (Settings, the tutorial…), Space presses the dialog's buttons.
+    const dialogOpen = () => document.querySelector('[aria-modal="true"], dialog[open]') !== null;
+
     function keyDown(e: KeyboardEvent) {
-      if (e.code !== "Space" || e.repeat || typing(e.target)) return;
+      if (e.code !== "Space" || e.repeat || typing(e.target) || dialogOpen()) return;
       e.preventDefault();
       press();
     }
     function keyUp(e: KeyboardEvent) {
-      if (e.code !== "Space" || typing(e.target)) return;
+      // Not holding: leave the key alone. Holding: release, even if a dialog
+      // opened meanwhile.
+      if (e.code !== "Space" || typing(e.target) || pressedAt.current === null) return;
       e.preventDefault();
       release();
     }
@@ -100,7 +107,7 @@ export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: P
       onPointerUp={release}
       onPointerCancel={release}
       aria-pressed={recording}
-      title="Hold to talk (or hold Space)"
+      title={t.tip}
       className={`relative flex h-11 shrink-0 items-center gap-2 overflow-hidden rounded-md px-4 text-sm font-medium select-none disabled:opacity-50 ${
         recording ? "bg-rose-600 text-white" : "bg-slate-800 text-white hover:bg-slate-700"
       }`}
@@ -120,9 +127,7 @@ export function PushToTalk({ disabled, recording, onStart, onStop, onCancel }: P
           }`}
         />
       )}
-      <span className="relative">
-        {recording ? (speaking ? "Hearing you…" : "Listening…") : "Hold to talk"}
-      </span>
+      <span className="relative">{recording ? (speaking ? t.hearing : t.listening) : t.hold}</span>
     </button>
   );
 }

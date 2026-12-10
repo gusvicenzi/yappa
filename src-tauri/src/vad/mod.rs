@@ -49,6 +49,9 @@ pub struct VadSettings {
     pub min_speech_ms: u32,
     /// Silence this long after speech ends the utterance.
     pub end_silence_ms: u32,
+    /// An utterance ends after this long even without a pause, so voices
+    /// or steady noise in the room can't keep the turn open forever.
+    pub max_speech_ms: u32,
     /// Hands-free mode (M5.2): listen continuously and end each turn when
     /// the learner stops talking. Push-to-talk is used when off.
     pub hands_free: bool,
@@ -69,6 +72,7 @@ impl Default for VadSettings {
             end_threshold: 0.35,
             min_speech_ms: 250,
             end_silence_ms: 900,
+            max_speech_ms: 30_000,
             hands_free: false,
             barge_in: true,
             barge_in_threshold: 0.85,
@@ -89,6 +93,7 @@ impl VadSettings {
             end_threshold: self.end_threshold.clamp(0.01, start),
             min_speech_ms: self.min_speech_ms.clamp(FRAME_MS, 2_000),
             end_silence_ms: self.end_silence_ms.clamp(200, 5_000),
+            max_speech_ms: self.max_speech_ms.clamp(5_000, 120_000),
             hands_free: self.hands_free,
             barge_in: self.barge_in,
             barge_in_threshold: self.barge_in_threshold.clamp(start, 0.99),
@@ -177,6 +182,8 @@ pub struct VadMachine {
     speaking: bool,
     /// Milliseconds of consecutive frames supporting a state change.
     run_ms: u32,
+    /// Milliseconds since the current utterance started.
+    speech_ms: u32,
 }
 
 impl VadMachine {
@@ -185,6 +192,7 @@ impl VadMachine {
             cfg: cfg.sanitized(),
             speaking: false,
             run_ms: 0,
+            speech_ms: 0,
         }
     }
 
@@ -201,6 +209,13 @@ impl VadMachine {
             _ => (self.cfg.start_threshold, self.cfg.min_speech_ms),
         };
         if self.speaking {
+            self.speech_ms += FRAME_MS;
+            if self.speech_ms >= self.cfg.max_speech_ms {
+                tracing::debug!(ms = self.speech_ms, "utterance cut at the maximum length");
+                self.speaking = false;
+                self.run_ms = 0;
+                return Some(VadEvent::SpeechEnd);
+            }
             if prob < self.cfg.end_threshold {
                 self.run_ms += FRAME_MS;
                 if self.run_ms >= self.cfg.end_silence_ms {
@@ -216,6 +231,7 @@ impl VadMachine {
             if self.run_ms >= min_speech_ms {
                 self.speaking = true;
                 self.run_ms = 0;
+                self.speech_ms = 0;
                 return Some(VadEvent::SpeechStart);
             }
         } else {
@@ -400,12 +416,27 @@ mod tests {
     }
 
     #[test]
+    fn endless_noise_still_ends_the_utterance() {
+        let cfg = VadSettings::default(); // 30 s maximum, 32 ms frames
+        let mut m = VadMachine::new(&cfg);
+        assert_eq!(feed(&mut m, 0.9, 8), vec![VadEvent::SpeechStart]);
+        // Background voices never dip under the end threshold.
+        let frames = cfg.max_speech_ms.div_ceil(FRAME_MS) as usize;
+        assert!(feed(&mut m, 0.6, frames - 1).is_empty());
+        assert_eq!(feed(&mut m, 0.6, 1), vec![VadEvent::SpeechEnd]);
+        // The next utterance gets its own full length.
+        assert_eq!(feed(&mut m, 0.9, 8), vec![VadEvent::SpeechStart]);
+        assert!(feed(&mut m, 0.6, frames - 1).is_empty());
+    }
+
+    #[test]
     fn settings_are_clamped() {
         let s = VadSettings {
             start_threshold: 2.0,
             end_threshold: 0.995,
             min_speech_ms: 0,
             end_silence_ms: 0,
+            max_speech_ms: 0,
             hands_free: true,
             barge_in: true,
             barge_in_threshold: 0.1,
@@ -416,6 +447,7 @@ mod tests {
         assert!(s.end_threshold <= s.start_threshold);
         assert_eq!(s.min_speech_ms, FRAME_MS);
         assert_eq!(s.end_silence_ms, 200);
+        assert_eq!(s.max_speech_ms, 5_000);
         assert_eq!(
             s.barge_in_threshold, s.start_threshold,
             "never laxer than normal"

@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { useMessages } from "../i18n";
 import { dismiss, getToasts, subscribe } from "../lib/toast";
 
 /** Bottom-right stack of toasts from `lib/toast` (M5.6). */
 export function Toaster() {
+  const strings = useMessages().toast;
   const toasts = useSyncExternalStore(subscribe, getToasts);
   if (toasts.length === 0) return null;
 
@@ -22,7 +24,7 @@ export function Toaster() {
           <button
             type="button"
             onClick={() => dismiss(t.id)}
-            aria-label="Dismiss"
+            aria-label={strings.dismiss}
             className="-mr-1 rounded px-1 leading-none opacity-60 hover:opacity-100"
           >
             ×

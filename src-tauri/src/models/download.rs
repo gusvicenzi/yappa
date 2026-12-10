@@ -11,7 +11,7 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppResult, UserError};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -39,7 +39,7 @@ pub async fn download_verified(
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| download_err(format!("could not start the download: {e}")))?;
+        .map_err(|e| download_failed(&e))?;
     let total = resp.content_length().unwrap_or(expected_size);
 
     let mut file = tokio::fs::File::create(&part).await?;
@@ -51,7 +51,7 @@ pub async fn download_verified(
     let mut body = resp.bytes_stream();
     let result: AppResult<()> = async {
         while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| download_err(format!("download interrupted: {e}")))?;
+            let chunk = chunk.map_err(|e| download_failed(&e))?;
             hasher.update(&chunk);
             file.write_all(&chunk).await?;
             downloaded += chunk.len() as u64;
@@ -74,9 +74,8 @@ pub async fn download_verified(
     let actual = to_hex(&hasher.finalize());
     if !actual.eq_ignore_ascii_case(expected_sha256) {
         let _ = tokio::fs::remove_file(&part).await;
-        return Err(download_err(format!(
-            "the downloaded file is corrupted (sha256 {actual}, expected {expected_sha256})"
-        )));
+        tracing::warn!(%actual, expected = %expected_sha256, "downloaded file is corrupted");
+        return Err(UserError::DownloadCorrupted.into());
     }
 
     tokio::fs::rename(&part, dest).await?;
@@ -91,11 +90,11 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn download_err(message: impl Into<String>) -> AppError {
-    AppError::Engine {
-        engine: "download".into(),
-        message: message.into(),
+fn download_failed(e: &reqwest::Error) -> crate::error::AppError {
+    UserError::DownloadFailed {
+        detail: e.to_string(),
     }
+    .into()
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   api,
   CEFR_LEVELS,
+  DEFAULT_OLLAMA_URL,
   errorMessage,
   type AppInfo,
   type CefrLevel,
@@ -10,33 +11,40 @@ import {
   type Profile,
   type Settings,
 } from "../lib/ipc";
-import { CEFR_DESCRIPTIONS, NATIVE_LANGUAGES } from "../lib/languages";
+import { useMessages, type UiLanguagePref } from "../i18n";
+import { nativeLanguageOptions } from "../lib/languages";
 import { Flag } from "./flags/Flag";
 import { CloudVoicesSettings } from "./CloudVoicesSettings";
 import { LanguageSpeechModels } from "./LanguageSpeechModels";
+import { InterfaceLanguagePicker } from "./InterfaceLanguagePicker";
 import { MicrophoneSettings } from "./MicrophoneSettings";
+import { OllamaAddressSettings } from "./OllamaAddressSettings";
 import type { SidebarLanguage } from "./Sidebar";
 import { SpeechModelPicker } from "./SpeechModelPicker";
 import { VoiceSettings } from "./VoiceSettings";
 
 interface Props {
+  /** The tab to open on. */
+  initialTab: SettingsTab;
   settings: Settings;
   profile: Profile;
   /** The learner's languages, for the Languages tab. */
   languages: SidebarLanguage[];
   onSettingsChange: (s: Settings) => void;
+  /** Yappa now talks to another Ollama server: check that it answers. */
+  onLlmAddressChange: () => void;
   onProfileChange: (p: Profile) => void;
   /** A language's level changed: reload the languages and the profile. */
   onLevelChange: () => void;
+  /** Close Settings and open the tutorial. */
+  onShowTutorial: () => void;
+  /** A conversation turn is running (the tutorial would cover it). */
+  busy: boolean;
   onClose: () => void;
 }
 
-type Tab = "general" | "models" | "languages";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "general", label: "General" },
-  { id: "models", label: "Models" },
-  { id: "languages", label: "Languages" },
-];
+export type SettingsTab = "general" | "models" | "languages";
+const TABS: SettingsTab[] = ["general", "models", "languages"];
 
 /**
  * Settings in three tabs: General (you and the app), Models (the engines and
@@ -45,15 +53,21 @@ const TABS: { id: Tab; label: string }[] = [
  */
 
 export function SettingsDialog({
+  initialTab,
   settings,
   profile,
   languages,
   onSettingsChange,
+  onLlmAddressChange,
   onProfileChange,
   onLevelChange,
+  onShowTutorial,
+  busy,
   onClose,
 }: Props) {
-  const [tab, setTab] = useState<Tab>("general");
+  const m = useMessages();
+  const t = m.settings;
+  const [tab, setTab] = useState(initialTab);
   const [langCode, setLangCode] = useState(profile.targetLang);
   const lang = languages.find((l) => l.targetLang === langCode) ?? languages[0] ?? null;
   const [models, setModels] = useState<ModelInfo[] | null>(null);
@@ -159,6 +173,15 @@ export function SettingsDialog({
     }
   }
 
+  async function saveInterfaceLanguage(language: UiLanguagePref) {
+    setSaveError(null);
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, ui: { language } }));
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  }
+
   async function saveNativeLanguage(nativeLang: string) {
     setSaveError(null);
     try {
@@ -192,32 +215,32 @@ export function SettingsDialog({
       >
         <div className="flex items-center justify-between px-6 pt-5">
           <h2 id="settings-title" className="text-lg font-semibold">
-            Settings
+            {t.title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             className="rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
           >
-            Close
+            {m.common.close}
           </button>
         </div>
 
         <div role="tablist" className="flex gap-1 border-b border-slate-200 px-6 pt-3">
-          {TABS.map((t) => (
+          {TABS.map((id) => (
             <button
-              key={t.id}
+              key={id}
               type="button"
               role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
               className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
-                tab === t.id
+                tab === id
                   ? "border-indigo-600 text-indigo-700"
                   : "border-transparent text-slate-600 hover:text-slate-900"
               }`}
             >
-              {t.label}
+              {t.tabs[id]}
             </button>
           ))}
         </div>
@@ -228,9 +251,16 @@ export function SettingsDialog({
         >
           {tab === "general" && (
             <>
+              <section>
+                <InterfaceLanguagePicker
+                  value={settings.ui.language}
+                  onChange={(l) => void saveInterfaceLanguage(l)}
+                />
+              </section>
+
               <section className="space-y-2">
                 <label htmlFor="native" className="text-sm font-medium">
-                  Your native language
+                  {t.nativeLanguage}
                 </label>
                 <select
                   id="native"
@@ -238,7 +268,7 @@ export function SettingsDialog({
                   onChange={(e) => void saveNativeLanguage(e.target.value)}
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                 >
-                  {NATIVE_LANGUAGES.map((l) => (
+                  {nativeLanguageOptions(m.common.preferNotToSay).map((l) => (
                     <option key={l.code} value={l.code}>
                       {l.name}
                     </option>
@@ -248,7 +278,7 @@ export function SettingsDialog({
 
               <section className="space-y-2">
                 <label htmlFor="explain" className="text-sm font-medium">
-                  Explain corrections in
+                  {t.explainIn}
                 </label>
                 <select
                   id="explain"
@@ -258,16 +288,13 @@ export function SettingsDialog({
                   }
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="auto">
-                    Automatic: my language at A1–A2, then the one I practice
-                  </option>
-                  <option value="native">My native language</option>
-                  <option value="target">The language I&apos;m practicing</option>
+                  <option value="auto">{t.explainAuto}</option>
+                  <option value="native">{t.explainNative}</option>
+                  <option value="target">{t.explainTarget}</option>
                 </select>
                 <p className="text-xs text-slate-500">
-                  Also used for the summary at the end of a conversation.
-                  {profile.nativeLang === "und" &&
-                    " Pick your native language above, or explanations stay in the language you practice."}
+                  {t.explainHint}
+                  {profile.nativeLang === "und" && t.explainNoNative}
                 </p>
               </section>
 
@@ -276,10 +303,10 @@ export function SettingsDialog({
               </section>
 
               <section className="space-y-3">
-                <h3 className="text-sm font-medium">Talking with the tutor</h3>
+                <h3 className="text-sm font-medium">{t.talking}</h3>
                 <div className="space-y-2">
                   <label htmlFor="creativity" className="block text-sm">
-                    Tutor creativity
+                    {t.creativity}
                   </label>
                   <select
                     id="creativity"
@@ -287,16 +314,13 @@ export function SettingsDialog({
                     onChange={(e) => void saveTutor({ creativity: Number(e.target.value) })}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value={1}>1: Very predictable</option>
-                    <option value={2}>2: Predictable</option>
-                    <option value={3}>3: Balanced (default)</option>
-                    <option value={4}>4: Creative</option>
-                    <option value={5}>5: Very creative</option>
+                    {t.creativityLevels.map((label, i) => (
+                      <option key={i} value={i + 1}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
-                  <p className="text-xs text-slate-500">
-                    Higher levels vary the tutor&apos;s replies more, but may stray further from
-                    your level.
-                  </p>
+                  <p className="text-xs text-slate-500">{t.creativityHint}</p>
                 </div>
                 <label className="flex items-center gap-2 text-sm">
                   <input
@@ -305,7 +329,7 @@ export function SettingsDialog({
                     onChange={(e) => void saveTts({ ...settings.tts, autoSpeak: e.target.checked })}
                     className="accent-indigo-600"
                   />
-                  Speak the tutor&apos;s replies out loud
+                  {t.autoSpeak}
                 </label>
                 <label className="flex items-start gap-2 text-sm">
                   <input
@@ -315,16 +339,25 @@ export function SettingsDialog({
                     className="mt-0.5 accent-indigo-600"
                   />
                   <span>
-                    Let me interrupt the tutor (hands-free)
-                    <span className="block text-xs text-slate-500">
-                      Start talking while the tutor speaks and it stops to listen. On a Mac&apos;s
-                      built-in speakers, Yappa cancels the tutor&apos;s echo so the mic hears only
-                      you (this needs the system&apos;s default mic, and other apps&apos; sound gets
-                      a little quieter while hands-free is on). With other speakers, headphones work
-                      best: turn this off if the tutor cuts itself off.
-                    </span>
+                    {t.bargeIn}
+                    <span className="block text-xs text-slate-500">{t.bargeInHint}</span>
                   </span>
                 </label>
+              </section>
+
+              <section className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-medium">{t.tutorial}</h3>
+                  <p className="text-xs text-slate-500">{t.tutorialHint}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onShowTutorial}
+                  disabled={busy}
+                  className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {t.showTutorial}
+                </button>
               </section>
             </>
           )}
@@ -334,14 +367,14 @@ export function SettingsDialog({
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label htmlFor="model" className="text-sm font-medium">
-                    Tutor model (Ollama)
+                    {t.tutorModel}
                   </label>
                   <button
                     type="button"
                     onClick={loadModels}
                     className="text-xs text-indigo-600 hover:underline"
                   >
-                    Refresh
+                    {m.common.refresh}
                   </button>
                 </div>
                 {modelsError ? (
@@ -349,11 +382,12 @@ export function SettingsDialog({
                     {modelsError}
                   </p>
                 ) : models === null ? (
-                  <p className="text-sm text-slate-500">Loading models…</p>
+                  <p className="text-sm text-slate-500">{t.loadingModels}</p>
                 ) : models.length === 0 ? (
                   <p className="text-sm text-slate-600">
-                    No chat models found. Pull one first, for example{" "}
-                    <code className="rounded bg-slate-100 px-1">ollama pull gemma3:4b</code>.
+                    {t.noChatModels(
+                      <code className="rounded bg-slate-100 px-1">{"ollama pull gemma3:4b"}</code>,
+                    )}
                   </p>
                 ) : (
                   <select
@@ -363,32 +397,28 @@ export function SettingsDialog({
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="" disabled>
-                      Choose a model…
+                      {t.chooseModel}
                     </option>
-                    {models.map((m) => (
-                      <option key={m.name} value={m.name}>
-                        {m.name}
-                        {m.parameterSize ? ` (${m.parameterSize})` : ""}
+                    {models.map((model) => (
+                      <option key={model.name} value={model.name}>
+                        {model.name}
+                        {model.parameterSize ? ` (${model.parameterSize})` : ""}
                       </option>
                     ))}
-                    {settings.llm.model && !models.some((m) => m.name === settings.llm.model) && (
-                      <option value={settings.llm.model}>
-                        {settings.llm.model} (not installed)
-                      </option>
-                    )}
+                    {settings.llm.model &&
+                      !models.some((model) => model.name === settings.llm.model) && (
+                        <option value={settings.llm.model}>
+                          {t.notInstalled(settings.llm.model)}
+                        </option>
+                      )}
                   </select>
                 )}
-                <p className="text-xs text-slate-500">
-                  Smaller models reply faster. New conversations use the selected model.
-                </p>
+                <p className="text-xs text-slate-500">{t.modelHint}</p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-sm font-medium">Speech recognition (Whisper)</h3>
-                <p className="text-xs text-slate-500">
-                  The default model, used for every language it understands unless the language
-                  picks its own under Languages. English-only models are more accurate in English.
-                </p>
+                <h3 className="text-sm font-medium">{t.whisper}</h3>
+                <p className="text-xs text-slate-500">{t.whisperHint}</p>
                 <SpeechModelPicker
                   selected={settings.stt.whisperModel}
                   onSelect={(id) => void saveStt({ ...settings.stt, whisperModel: id })}
@@ -396,22 +426,32 @@ export function SettingsDialog({
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-sm font-medium">Voice detection</h3>
-                <p className="text-xs text-slate-500">
-                  Notices when you start and stop talking. Needed for hands-free mode.
-                </p>
+                <h3 className="text-sm font-medium">{t.vad}</h3>
+                <p className="text-xs text-slate-500">{t.vadHint}</p>
                 <SpeechModelPicker kind="vad" selected="silero-vad" onSelect={() => {}} />
               </section>
 
               <section>
                 <CloudVoicesSettings />
               </section>
+
+              {/* Starts open when a custom address is in use, so it's easy to find. */}
+              <AdvancedSection startOpen={settings.llm.ollamaUrl !== DEFAULT_OLLAMA_URL}>
+                <OllamaAddressSettings
+                  settings={settings}
+                  onSaved={(s) => {
+                    onSettingsChange(s);
+                    onLlmAddressChange();
+                    loadModels();
+                  }}
+                />
+              </AdvancedSection>
             </>
           )}
 
           {tab === "languages" &&
             (lang === null ? (
-              <p className="text-sm text-slate-500">Add a language from the sidebar first.</p>
+              <p className="text-sm text-slate-500">{t.addLanguageFirst}</p>
             ) : (
               <>
                 <div className="flex flex-wrap gap-2">
@@ -436,7 +476,7 @@ export function SettingsDialog({
 
                 <section className="space-y-2">
                   <label htmlFor="cefr" className="text-sm font-medium">
-                    Your {lang.view.name} level
+                    {t.level(lang.view.inSentence)}
                   </label>
                   <select
                     id="cefr"
@@ -446,17 +486,15 @@ export function SettingsDialog({
                   >
                     {CEFR_LEVELS.map((l) => (
                       <option key={l} value={l}>
-                        {CEFR_DESCRIPTIONS[l]}
+                        {m.common.levels[l]}
                       </option>
                     ))}
                   </select>
-                  <p className="text-xs text-slate-500">
-                    The tutor adapts how it speaks to this level.
-                  </p>
+                  <p className="text-xs text-slate-500">{t.levelHint}</p>
                 </section>
 
                 <section className="space-y-2">
-                  <h3 className="text-sm font-medium">Tutor voice</h3>
+                  <h3 className="text-sm font-medium">{t.tutorVoice}</h3>
                   <VoiceSettings
                     key={lang.targetLang}
                     settings={settings}
@@ -466,7 +504,7 @@ export function SettingsDialog({
                 </section>
 
                 <section className="space-y-2">
-                  <h3 className="text-sm font-medium">Speech recognition</h3>
+                  <h3 className="text-sm font-medium">{t.speechRecognition}</h3>
                   <LanguageSpeechModels
                     key={lang.targetLang}
                     settings={settings}
@@ -482,11 +520,26 @@ export function SettingsDialog({
 
         {info && (
           <footer className="border-t border-slate-100 px-6 py-3 text-xs text-slate-500">
-            Yappa {info.version} · data in{" "}
-            <span className="font-mono break-all">{info.dataDir}</span>
+            {t.footer(info.version, <span className="font-mono break-all">{info.dataDir}</span>)}
           </footer>
         )}
       </div>
     </div>
+  );
+}
+
+/** Collapsed settings most learners never need. */
+function AdvancedSection({ startOpen, children }: { startOpen: boolean; children: ReactNode }) {
+  const t = useMessages().settings;
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="border-t border-slate-200 pt-4"
+    >
+      <summary className="cursor-pointer text-sm font-medium">{t.advanced}</summary>
+      <div className="mt-3">{children}</div>
+    </details>
   );
 }

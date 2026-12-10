@@ -2,21 +2,75 @@
 // Keep these types in sync with the Rust structs (serde camelCase).
 
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { languageName, messages, type UiLanguage, type UiLanguagePref } from "../i18n";
 
-/** Error shape for every rejected command (Rust `AppError`). */
-export interface AppError {
+/**
+ * A problem the learner can fix (Rust `error::UserError`). The UI writes the
+ * sentence from `code` and `params` in the interface language; language
+ * params are codes ("pt-BR").
+ */
+export type UserError =
+  | { code: "ollamaNotRunning"; params: { url: string } }
+  | { code: "ollamaUnreachable"; params: { url: string; localNetwork: boolean } }
+  | {
+      code: "ollamaAddress";
+      params: { problem: "format" | "scheme" | "credentials" | "query" | "port" };
+    }
+  | { code: "noTutorModel" }
+  | { code: "emptyReply" }
+  | { code: "speechModelMissing"; params: { language: string; model: string } }
+  | { code: "speechModelNotDownloaded"; params: { model: string } }
+  | { code: "vadModelMissing" }
+  | { code: "voiceEngineUnavailable"; params: { language: string; engine: string } }
+  | { code: "voiceEngineOtherLanguages"; params: { language: string; engine: string } }
+  | { code: "phononModelMissing"; params: { model: string; nonCommercial: boolean } }
+  | { code: "googleKeyMissing" }
+  | { code: "googleKeyRejected" }
+  | { code: "googleApiDisabled" }
+  | { code: "googleQuota" }
+  | { code: "googleOffline" }
+  | { code: "googleNoVoice"; params: { language: string } }
+  | { code: "microphoneNotFound" }
+  | { code: "microphoneFailed"; params: { detail: string } }
+  | { code: "downloadFailed"; params: { detail: string } }
+  | { code: "downloadCorrupted" }
+  | { code: "translationNeedsNativeLanguage" }
+  | { code: "translationTimeout" }
+  | { code: "translationFailed" };
+
+/** `params` of the `UserError` with `code`, or `{}` for one without. */
+export type UserErrorParams<C extends UserError["code"]> =
+  Extract<UserError, { code: C }> extends { params: infer P } ? P : Record<string, never>;
+
+/**
+ * Error shape for every rejected command (Rust `ErrorPayload`), also sent in
+ * `LlmStatus.error`, `TtsInfo.error` and `tts://error`. `message` is English.
+ */
+export type AppError = {
   kind: "io" | "json" | "tauri" | "db" | "not_found" | "invalid" | "engine";
   message: string;
-}
+} & (UserError | { code?: undefined });
 
 export function isAppError(e: unknown): e is AppError {
   return typeof e === "object" && e !== null && "kind" in e && "message" in e;
 }
 
+/** What went wrong, in the interface language when Rust sent a `code`. */
 export function errorMessage(e: unknown): string {
-  if (isAppError(e)) return e.message;
-  if (e instanceof Error) return e.message;
-  return String(e);
+  const m = messages().errors;
+  if (isAppError(e)) {
+    if (e.code && e.code in m.codes) {
+      const params: Record<string, unknown> = { ...("params" in e ? e.params : {}) };
+      if (typeof params.language === "string") {
+        params.language = languageName(params.language) ?? params.language;
+      }
+      const write = m.codes[e.code] as (p: Record<string, unknown>) => string;
+      return write(params);
+    }
+    return m.other(e.message);
+  }
+  if (e instanceof Error) return m.other(e.message);
+  return m.other(String(e));
 }
 
 export interface EngineIds {
@@ -72,8 +126,13 @@ export interface AppInfo {
   profile: Profile;
 }
 
+/** Mirrors `llm::ollama::DEFAULT_URL`. */
+export const DEFAULT_OLLAMA_URL = "http://localhost:11434";
+
 export interface Settings {
   engines: EngineIds;
+  /** `ollamaUrl`: the Ollama server's base URL. `updateSettings` also takes a
+   *  bare "host:port" and returns the full URL. */
   llm: { model: string | null; ollamaUrl: string };
   stt: {
     /** Default model, for every language it handles without a pick of its own. */
@@ -95,13 +154,15 @@ export interface Settings {
   patterns: { improvingAfter: number; masteredAfter: number; minWords: number };
   /** Rust `vad::VadSettings` (voice activity detection, M5). */
   vad: VadSettings;
-  /** First-run wizard (M5.4). */
-  setup: { completed: boolean; preset: PresetId | null };
+  /** First-run wizard (M5.4) and tutorial (M14). */
+  setup: { completed: boolean; preset: PresetId | null; tutorialSeen: boolean };
   /** Microphone (`InputDevice.id`); null = system default. */
   audio: { inputDevice: string | null };
   analysis: { explanationLanguage: ExplanationLanguage };
   /** Rust `TutorSettings`. `creativity` is 1 (predictable) to 5 (creative). */
   tutor: { creativity: number };
+  /** Rust `UiSettings` (M15): "system" follows the computer's language. */
+  ui: { language: UiLanguagePref };
 }
 
 /**
@@ -128,6 +189,8 @@ export interface VadSettings {
   minSpeechMs: number;
   /** Silence this long ends the utterance. */
   endSilenceMs: number;
+  /** An utterance ends after this long even without a pause (noise). */
+  maxSpeechMs: number;
   /** Listen continuously; the turn ends when the learner stops talking. */
   handsFree: boolean;
   /** Hands-free: talking over the tutor stops it and starts a new turn. */
@@ -194,8 +257,8 @@ export interface LlmStatus {
   reachable: boolean;
   /** Chat models the provider offers (0 when unreachable). */
   modelCount: number;
-  /** Friendly reason when unreachable. */
-  error: string | null;
+  /** Why it's unreachable; show it with `errorMessage`. */
+  error: AppError | null;
 }
 
 export interface Session {
@@ -347,8 +410,9 @@ export interface TtsInfo {
   /** Show the speed slider only when true. */
   speed: boolean;
   voices: Voice[];
-  /** Why there's no voice: no engine for the language, or the model isn't pulled. */
-  error: string | null;
+  /** Why there's no voice (no engine for the language, the model isn't
+   *  pulled); show it with `errorMessage`. */
+  error: AppError | null;
 }
 
 /** Payload of the global `models://progress` event. */
@@ -414,6 +478,8 @@ export interface AnalysisReady {
 
 export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  /** The computer's language, as far as the interface is translated. */
+  getSystemLanguage: () => invoke<UiLanguage>("get_system_language"),
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
   listLlmModels: () => invoke<ModelInfo[]>("list_llm_models"),

@@ -35,6 +35,26 @@ pub struct Settings {
     /// Correction analysis and summaries (M6.8).
     pub analysis: AnalysisSettings,
     pub tutor: TutorSettings,
+    /// The interface itself (M15).
+    pub ui: UiSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UiSettings {
+    /// The interface language; `System` follows the computer's.
+    pub language: UiLanguagePref,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiLanguagePref {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "pt-BR")]
+    PortugueseBr,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +101,8 @@ pub struct SetupSettings {
     pub completed: bool,
     /// The hardware preset the learner chose, if any.
     pub preset: Option<PresetId>,
+    /// The tutorial was finished or skipped; don't open it by itself again.
+    pub tutorial_seen: bool,
 }
 
 impl Default for EngineIds {
@@ -98,6 +120,8 @@ impl Default for EngineIds {
 pub struct LlmSettings {
     /// Chosen in the model picker (M1). `None` until the user picks one.
     pub model: Option<String>,
+    /// Base URL of the Ollama server, for the tutor and for Phonon voices.
+    /// Saved through `llm::ollama::normalize_url`.
     pub ollama_url: String,
 }
 
@@ -105,7 +129,7 @@ impl Default for LlmSettings {
     fn default() -> Self {
         Self {
             model: None,
-            ollama_url: "http://localhost:11434".into(),
+            ollama_url: crate::llm::ollama::DEFAULT_URL.into(),
         }
     }
 }
@@ -185,6 +209,7 @@ pub async fn load(pool: &SqlitePool) -> AppResult<Settings> {
             "audio" => serde_json::from_str(&json).map(|v| s.audio = v),
             "analysis" => serde_json::from_str(&json).map(|v| s.analysis = v),
             "tutor" => serde_json::from_str(&json).map(|v| s.tutor = v),
+            "ui" => serde_json::from_str(&json).map(|v| s.ui = v),
             _ => Ok(()), // unknown key from a newer/older version: ignore
         };
         if let Err(e) = result {
@@ -236,6 +261,7 @@ pub async fn save(pool: &SqlitePool, s: &Settings) -> AppResult<()> {
         ("audio", serde_json::to_string(&s.audio)?),
         ("analysis", serde_json::to_string(&s.analysis)?),
         ("tutor", serde_json::to_string(&s.tutor)?),
+        ("ui", serde_json::to_string(&s.ui)?),
     ];
     let now = db::now();
     let mut tx = pool.begin().await?;
@@ -273,6 +299,7 @@ mod tests {
         s.tts.auto_speak = false;
         s.setup.completed = true;
         s.setup.preset = Some(PresetId::Balanced);
+        s.setup.tutorial_seen = true;
         s.audio.input_device = Some("coreaudio:BuiltInMicrophoneDevice".into());
         s.stt
             .model_by_lang
@@ -281,9 +308,28 @@ mod tests {
         s.analysis.explanation_language = ExplanationLanguage::Native;
         s.tts.voice_by_lang.insert("es".into(), "Paulina".into());
         s.tutor.creativity = 5;
+        s.ui.language = UiLanguagePref::PortugueseBr;
         save(&pool, &s).await.unwrap();
         save(&pool, &s).await.unwrap(); // upsert, not duplicate
         assert_eq!(load(&pool).await.unwrap(), s);
+    }
+
+    #[tokio::test]
+    async fn interface_language_is_stored_as_its_code() {
+        let pool = db::connect_in_memory().await.unwrap();
+        let mut s = Settings::default();
+        assert_eq!(
+            s.ui.language,
+            UiLanguagePref::System,
+            "old installs follow the computer"
+        );
+        s.ui.language = UiLanguagePref::PortugueseBr;
+        save(&pool, &s).await.unwrap();
+        let (json,): (String,) = sqlx::query_as("SELECT value_json FROM settings WHERE key = 'ui'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(json, r#"{"language":"pt-BR"}"#);
     }
 
     #[test]

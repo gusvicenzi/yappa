@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CEFR_LEVELS, type CefrLevel, type SupportedLanguage } from "../lib/ipc";
-import { CEFR_DESCRIPTIONS } from "../lib/languages";
+import { useMessages } from "../i18n";
+import { languageView } from "../lib/languages";
 import { Flag } from "./flags/Flag";
 
 /** Pick a supported language (flag grid) and a level, then add it. */
@@ -16,6 +17,8 @@ export function AddLanguageDialog({
   onAdd: (code: string, level: CefrLevel) => Promise<void>;
   onCancel: () => void;
 }) {
+  const m = useMessages();
+  const t = m.addLanguage;
   const available = supported.filter((l) => !added.includes(l.code));
   const [code, setCode] = useState<string | null>(available[0]?.code ?? null);
   const [level, setLevel] = useState<CefrLevel>("A2");
@@ -40,11 +43,12 @@ export function AddLanguageDialog({
         className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl"
       >
         <h3 id="add-language-title" className="text-base font-semibold">
-          Add a language
+          {t.title}
         </h3>
 
         <div className="grid grid-cols-2 gap-2">
-          {supported.map((l) => {
+          {supported.map((pack) => {
+            const l = languageView(supported, pack.code);
             const isAdded = added.includes(l.code);
             const selected = l.code === code;
             return (
@@ -64,7 +68,7 @@ export function AddLanguageDialog({
                 <span className="min-w-0">
                   <span className="block font-medium">{l.name}</span>
                   <span className="block text-xs text-slate-500">
-                    {isAdded ? "Already added" : l.nativeName}
+                    {isAdded ? t.alreadyAdded : l.nativeName}
                   </span>
                 </span>
               </button>
@@ -73,13 +77,11 @@ export function AddLanguageDialog({
         </div>
 
         {available.length === 0 ? (
-          <p className="text-sm text-slate-600">
-            You're already practicing every language Yappa supports. More are coming.
-          </p>
+          <p className="text-sm text-slate-600">{t.allAdded}</p>
         ) : (
           <div className="space-y-2">
             <label htmlFor="add-language-level" className="text-sm font-medium">
-              Your level
+              {t.level}
             </label>
             <select
               id="add-language-level"
@@ -89,13 +91,11 @@ export function AddLanguageDialog({
             >
               {CEFR_LEVELS.map((l) => (
                 <option key={l} value={l}>
-                  {CEFR_DESCRIPTIONS[l]}
+                  {m.common.levels[l]}
                 </option>
               ))}
             </select>
-            <p className="text-xs text-slate-500">
-              Not sure? Start at A2. You can change it later in Settings.
-            </p>
+            <p className="text-xs text-slate-500">{t.levelHint}</p>
           </div>
         )}
 
@@ -105,7 +105,7 @@ export function AddLanguageDialog({
             onClick={onCancel}
             className="rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
           >
-            {available.length === 0 ? "Close" : "Cancel"}
+            {available.length === 0 ? m.common.close : t.cancel}
           </button>
           {available.length > 0 && (
             <button
@@ -114,7 +114,7 @@ export function AddLanguageDialog({
               disabled={!code || saving}
               className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
-              Add language
+              {t.add}
             </button>
           )}
         </div>

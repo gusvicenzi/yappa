@@ -6,19 +6,13 @@ use std::sync::Arc;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::error::AppResult;
+use crate::error::{AppResult, ErrorPayload};
 use crate::settings::Settings;
 use crate::state::AppState;
 use crate::tts::{Voice, router};
 use crate::tutor::language::{self, LanguagePack};
 use crate::tutor::replay;
 use crate::tutor::speech::{ErrorCallback, SentenceSink, SpeechTurn};
-
-/// Payload of the global `tts://error` event.
-#[derive(Clone, Serialize)]
-struct TtsError {
-    message: String,
-}
 
 /// A speech turn for the next reply in `target_lang`, or `None` when
 /// auto-speak is off or no engine speaks that language (the learner is told
@@ -47,16 +41,12 @@ pub fn begin_reply(
     }
 }
 
-/// Report speech failures to the UI as the global `tts://error` event.
+/// Report speech failures to the UI as the global `tts://error` event, an
+/// `ErrorPayload` like a failed command's.
 fn emit_errors(app: &AppHandle) -> ErrorCallback {
     let app = app.clone();
     Arc::new(move |e| {
-        let _ = app.emit(
-            "tts://error",
-            TtsError {
-                message: e.to_string(),
-            },
-        );
+        let _ = app.emit("tts://error", ErrorPayload::from(&e));
     })
 }
 
@@ -129,7 +119,7 @@ pub struct TtsInfo {
     speed: bool,
     voices: Vec<Voice>,
     /// Why there's no voice (no engine for the language, Phonon not pulled).
-    error: Option<String>,
+    error: Option<ErrorPayload>,
 }
 
 #[tauri::command]
@@ -161,10 +151,10 @@ async fn tts_info(router: &router::TtsRouter, pack: &LanguagePack) -> TtsInfo {
             info.speed = tts.capabilities().speed;
             match tts.voices(pack.code).await {
                 Ok(v) => info.voices = v,
-                Err(e) => info.error = Some(e.to_string()),
+                Err(e) => info.error = Some(ErrorPayload::from(&e)),
             }
         }
-        Err(e) => info.error = Some(e.to_string()),
+        Err(e) => info.error = Some(ErrorPayload::from(&e)),
     }
     info
 }

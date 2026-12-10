@@ -32,12 +32,14 @@ src-tauri/
   Cargo.toml
   tauri.conf.json
   Info.plist                 # NSMicrophoneUsageDescription (merged by Tauri)
+  locales/<lang>.lproj/InfoPlist.strings  # permission prompts per language (M15)
   capabilities/default.json  # Tauri 2 permission set for the main window
   migrations/0001_init.sql   # embedded with sqlx::migrate!()
   prompts/tutor_system_v1.md # included at compile time with include_str!
   src/
     main.rs / lib.rs         # builder, plugin setup, command registration
     state.rs  settings.rs  error.rs  hardware.rs (M5.4 presets)
+    locale.rs (interface language, M15)  menu.rs (macOS menu)
     commands/  mod.rs chat.rs voice.rs settings.rs models.rs progress.rs
     llm/       mod.rs (trait + types) ollama.rs stub.rs
     stt/       mod.rs whisper.rs stub.rs
@@ -53,7 +55,7 @@ src-tauri/
 **Rust notes for a TS developer**
 - `mod.rs` is like `index.ts`: it declares the module and re-exports its public items.
 - The `commands/` functions stay thin, like Express route handlers. Logic lives in `tutor/` and the engine modules, so it can be unit-tested without Tauri.
-- Errors use `thiserror` for one `AppError` enum. The `?` operator is like `await`-and-rethrow. Tauri commands must return a `Result<T, E>` where `E: Serialize`, so `AppError` serializes to `{ kind, message }`.
+- Errors use `thiserror` for one `AppError` enum. The `?` operator is like `await`-and-rethrow. Tauri commands must return a `Result<T, E>` where `E: Serialize`, so `AppError` serializes to `{ kind, message }`, plus `code` and `params` for a `UserError` (M15).
 
 ## Engine traits
 
@@ -183,7 +185,8 @@ A new target language is data plus tests; no schema or logic change.
    - `own_patterns`: the language's own mistake keys, plus overrides of shared keys where the generic wording is too vague (e.g. `articles` with the actual articles). Add `gender_agreement` if the language has gender.
    - `analysis_example`: one learner sentence with three or four mistakes, the JSON answer with explanations written in the language, and only keys from `patterns()`. Include each kind of mistake you most want the model to file correctly (M6.9: gender errors went under `number_agreement` until the example showed one).
    - `preferred_tts` (`system` unless Phonon speaks it under a permissive license) and `system_voice_locales` (the variety's locales first).
-   - If the native-language list should name it, add it to `display_name` and to `NATIVE_LANGUAGES` in `src/lib/languages.ts`.
+   - If the native-language list should name it, add it to `display_name` and to `nativeLanguageOptions` in `src/lib/languages.ts` (names come from `Intl.DisplayNames`).
+   - Translate its starter mistakes (`patterns()`) in every `src/i18n/catalog/*.json`; `every_catalog_has_every_rust_text` fails until you do.
 2. **Tests:** `pack_invariants` runs on its own. Add a pack test (its keys, notes, voices), splitter tests in `tutor/sentences.rs` (abbreviations, decimal commas, the language's own punctuation or elisions), and prompt snapshots in `tutor/prompt.rs` (create the three empty files, then `YAPPA_UPDATE_SNAPSHOTS=1 cargo test <name>_prompts` and read the result). Update the order in `lists_supported_languages_for_the_ui`.
 3. **Quality:** add a `live_<code>_analysis` test in `tutor/analysis.rs` with `check_live_samples`: five sentences with one clear mistake each (avoid ones that are correct in some reading, like Spanish "es cansada") and three correct ones. Run it on the tutor models you recommend, tune the example or descriptions, and write the results and known gaps under "Languages" above.
 4. **Flag:** copy `flags/4x3/<country>.svg` from flag-icons into `src/components/flags/` and add it to `FLAGS` in `Flag.tsx`.
@@ -263,7 +266,7 @@ The summary is 3–4 plain-text sentences written at the learner's level: what t
 **Voice activity detection (M5.1, `vad/`).** The mic capture can hand a live copy of its mono chunks (device rate) to a *tap* channel. A `yappa-vad` thread per recording owns the detector and exits when the recording stops and the channel closes:
 - `StreamResampler` (`audio/resample.rs`) brings the chunks to 16 kHz with a moving average plus linear interpolation. That is cheap and good enough for speech/silence; Whisper still gets the full-quality rubato resample of the whole clip.
 - Audio is cut into 512-sample (32 ms) frames, and `SpeechModel::probability` scores each one. `SileroVad` runs Silero v6 with ONNX Runtime (`ort`, one thread). Its inputs are the frame with 64 samples of context from the previous frame, the recurrent `state [2,1,128]`, and `sr`.
-- `VadMachine` turns probabilities into `SpeechStart` / `SpeechEnd` using hysteresis (start ≥ `startThreshold` 0.5, silence < `endThreshold` 0.35). Speech must last `minSpeechMs` (250) to count, and `endSilenceMs` (900) of silence ends it. These values are the `vad` settings section.
+- `VadMachine` turns probabilities into `SpeechStart` / `SpeechEnd` using hysteresis (start ≥ `startThreshold` 0.5, silence < `endThreshold` 0.35). Speech must last `minSpeechMs` (250) to count, and `endSilenceMs` (900) of silence ends it. An utterance also ends after `maxSpeechMs` (30 s), so background voices or steady noise can't keep a turn open. These values are the `vad` settings section.
 - Transitions are emitted as `vad://state { speaking }`. Voice detection is used only when the Silero model is installed (catalog id `silero-vad`, kind `vad`, 2.2 MB, pinned to v6.3 on GitHub, MIT). Without it, push-to-talk works as before.
 
 **Hands-free mode (M5.2).** Turning on `vad.handsFree` (the toggle in the conversation header) switches the talk button for a hands-free loop. The UI drives the loop and reuses the push-to-talk commands:
@@ -339,9 +342,23 @@ Without GPU speech (Whisper uses Metal only on Apple Silicon) or with fewer than
 
 The wizard (`SetupWizard.tsx`) shows when `setup.completed` is false and no tutor model is set. Installs from before M5.4 already have a model, so they skip it (they add languages with "+ Add a language"). Step 1 (M6.12) asks "What do you want to practice?": a flag grid with multi-select, a level per chosen language ("I'm not sure" saves A2), and the native language. Step 2 shows the hardware and the three presets, with the recommended one selected. Step 3 offers the tutor model (suggestion preselected, or how to install one with a Retry) and the Whisper picker with the preset's model highlighted (license, then download), then one row per chosen language: the speech model it will use (the frontend mirrors `stt::resolve_model`: the global pick if it handles the language, else the preset's multilingual model) with its download state, and the voice from `get_tts_info(lang)` ("macOS voices · Luciana ✓", or the reason there's none, which for a system voice says where to install one). Finishing or skipping sets `setup.completed`. Finishing also calls `set_up_languages(nativeLang, languages)` and saves `llm.model`, `stt.whisperModel` and `setup.preset`. `profiles::set_up_languages` runs in one transaction: it sets the native language, adds or re-levels each choice, makes the first one active, and removes an unchosen language only when it has no conversations (so a fresh install's seeded English row goes, and nothing with chats is ever deleted). Skipping leaves the languages as they are (English).
 
+**Tutorial (M14, `Tutorial.tsx`).** Four slides with drawn examples, in a native modal `<dialog>`. It isn't a tour over the real controls, because those only exist inside a conversation and a new learner has none. `App` opens it when the wizard is finished or skipped, and at launch when `setup.tutorialSeen` is false, the wizard isn't due and there are no conversations (so learners from before M14 don't get it on update). That is decided once at load, so deleting the last conversation doesn't open it. Closing it any way saves `setup.tutorialSeen`. Settings → General → "Show tutorial" reopens it, possibly over a conversation: it then stops the tutor's voice and passes `handsFree = false` to `ChatView` while it's open (the mic closes, the setting stays). Hold-to-talk ignores Space while any dialog is open (`PushToTalk.tsx` looks for `aria-modal` or an open `<dialog>`).
+
 **Threading.** `cpal` audio streams are not `Send` (they can't move between threads), so capture runs on its own OS thread. It is controlled through a channel. Playback is the same: `rodio`'s output stream lives on a dedicated thread. Everything else is async on Tauri's tokio runtime.
 
 **Thinking models.** Some local models (qwen3.x, ornith) are "thinking" models. Chat requests send `think: false` so that reasoning tokens never reach the UI or TTS.
+
+## Interface language (M15)
+
+The interface (not the tutor) is translated into English and Brazilian Portuguese. It is separate from the native language, which drives explanations and translations.
+
+- **Setting:** `Settings.ui.language`: `"system"` (default), `"en"` or `"pt-BR"`. `"system"` uses the computer's language, read in Rust with `sys-locale` (`locale::system`, command `get_system_language`), because a bundled webview's `navigator.language` may not match the Mac's. Any Portuguese gives pt-BR; anything else English.
+- **Messages:** `src/i18n/en.tsx` defines the `Messages` type, and `pt-BR.tsx` must match it, so a missing text fails `yarn typecheck`. Texts with values are functions, so each language owns its word order and plurals. No i18n library: a small store (`useSyncExternalStore`) gives `useMessages()` to components and `messages()` to other code. `App` sets the language before the first render and keeps `<html lang>` in step. An ESLint rule flags text written directly in JSX.
+- **Formatting:** dates, numbers and sizes use `locale()`; language names come from `Intl.DisplayNames` (`languageView` has `name` and `inSentence`, which is lowercase in Portuguese).
+- **Errors:** problems the learner can fix are `AppError::User(UserError)`, sent as `{ kind, message, code, params }` (`ErrorPayload`, also used in `LlmStatus.error`, `TtsInfo.error` and `tts://error`). Language params are codes. `errorMessage()` in `src/lib/ipc.ts` writes the sentence from `messages().errors.codes`; other errors show a translated lead-in and the English detail. `message` is always English, for logs.
+- **Text from Rust:** model descriptions, license summaries and starter mistakes stay English in Rust (mistakes also feed the prompts). `src/i18n/catalog/<lang>.json` translates them by id, and by practice language and key for mistakes, so saved progress shows translated too. Mistakes the model named itself keep its wording.
+- **macOS:** `menu.rs` builds the whole menu with labels per language and rebuilds it when `update_settings` changes the language. The permission prompts come from `locales/<lang>.lproj/InfoPlist.strings`; macOS picks them by the Mac's language, not Yappa's setting, and only in a bundled build.
+- **Not translated:** the tutor's replies and prompts, saved corrections and summaries, product and voice names, and raw details from Ollama, Google or the OS.
 
 ## Frontend ↔ backend contract
 
@@ -352,6 +369,7 @@ Tauri 2 has two push mechanisms. We use each for what it's good at:
 | Command (invoke) | Purpose | Streams back via |
 |---|---|---|
 | `get_app_info` | version, data dir, DB path (M0) | – |
+| `get_system_language` | the computer's interface language, `"en"` or `"pt-BR"` (M15) | – |
 | `get_settings` / `update_settings` | typed settings | – |
 | `list_llm_models` | Ollama `/api/tags` | – |
 | `check_llm` | is the LLM provider reachable? (`LlmStatus`, never fails; drives the banner, M5.6) | – |
@@ -476,6 +494,8 @@ Refinement rationale:
 Tutor models are listed read-only from Ollama (size, parameters, "In use"), with `ollama rm` for removal: Ollama owns those files.
 
 **Errors and status (M5.6).** Errors from user actions (a failed turn, a failed download, a TTS error) show as toasts from `lib/toast.ts`, a small global store that any handler can push to, rendered by `<Toaster />`. Errors that replace a page's content (a page that couldn't load) stay inline. `useLlmStatus` in `LlmBanner.tsx` calls `check_llm` on start, on window focus, after a failed turn, and every 5 s while the provider is down. While it's down, a banner above the main area says so, with the provider's own reason and a Retry button; it clears itself once Ollama answers.
+
+**Ollama address (M13).** `llm.ollamaUrl` is the base URL for both `OllamaProvider` and `OllamaTts`. `update_settings` passes it through `llm::ollama::normalize_url`, which follows `OLLAMA_HOST`'s rules: a bare host means `http` and port 11434, and a full URL keeps its scheme's port and path. Credentials in the URL are rejected, because settings are plain text. An unreachable address is still saved (the server may just be off), and the UI then shows the `check_llm` result. macOS asks for Local Network access on the first connection to a LAN address (`NSLocalNetworkUsageDescription`).
 
 ## Builds and releases (M10)
 

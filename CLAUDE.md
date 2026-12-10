@@ -19,7 +19,7 @@ The user is a full-stack TypeScript/React/Node engineer who is **new to Rust**. 
 - **DB:** SQLite via `sqlx`. Use the runtime query API (`query_as` + `FromRow`), **not** the `query!` macros. Migrations go in `src-tauri/migrations/`, embedded via `sqlx::migrate!()`, and are append-only. sqlx 0.9 only accepts `&'static str` SQL (an injection guard), so write queries as literals with `?` binds, never with `format!`. The DB file is `<app_data_dir>/yappa.db`.
 - **IDs and time:** IDs are TEXT UUIDv7. Timestamps are ISO-8601 UTC TEXT.
 - **Pluggable engines:** the `LlmProvider`, `SttEngine`, and `TtsEngine` traits (`async-trait`, used as `Arc<dyn …>`) are chosen from settings.
-  - MVP engines: `OllamaProvider` (localhost:11434, streaming, `think: false`), `WhisperStt` (whisper-rs + Metal, word timestamps/confidence), and `OllamaTts` (`/v1/audio/speech`, model `phonon`).
+  - MVP engines: `OllamaProvider` (localhost:11434 by default, address in Settings → Models → Advanced; streaming, `think: false`), `WhisperStt` (whisper-rs + Metal, word timestamps/confidence), and `OllamaTts` (`/v1/audio/speech`, model `phonon`).
   - Engine options are **capability-gated**. For example, Phonon has no speed control, so the UI hides the speed slider when `capabilities().speed == false`.
 - **Secrets:** API keys go in the OS keychain via `keyring`, never in files or the settings table.
 - **Models:** never bundle them. Download on demand into `<app_data_dir>/models/`, after showing the license and getting explicit acceptance. Verify the sha256.
@@ -54,6 +54,7 @@ yarn tauri build        # release bundle
 7. **Dead code:** don't add crate-wide `#![allow(dead_code)]`. Engine modules that are defined ahead of use carry a labeled `#[allow(dead_code)]` in `lib.rs`; remove it when the engine is wired in.
 8. **Threading:** `cpal` and `rodio` streams are not `Send`, so each lives on a dedicated thread controlled via channels. Whisper inference runs in `spawn_blocking`.
 9. **Multi-language:** every learner-facing row has `target_lang`. Language-specific behavior goes in `tutor/language.rs` (`LanguagePack`), never hard-coded "English" in logic.
+10. **Interface text** goes in `src/i18n/` (`en.tsx` defines the `Messages` type, `pt-BR.tsx` must match), read with `useMessages()` in components or `messages()` elsewhere. Never write text in JSX (`yarn lint` flags it). Errors the learner can fix are `UserError` variants in `error.rs`, sent as a code the UI translates in `errors.codes`. Text that comes from Rust (model descriptions, starter mistakes) gets an entry in `src/i18n/catalog/*.json`; a Rust test checks they are complete. The tutor's prompts and replies are not interface text.
 
 ## Layout
 

@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::db::profiles::Profile;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppResult, UserError};
 use crate::tutor::analysis::KnownPattern;
 use crate::tutor::language::{self, LanguagePack};
 
@@ -214,11 +214,7 @@ pub fn translate_word_prompt(profile: &Profile) -> AppResult<String> {
 
 fn translation_prompt(template: &str, profile: &Profile) -> AppResult<String> {
     let target = target_pack(profile)?;
-    let native = native_name(profile, &target).ok_or_else(|| {
-        AppError::Invalid(
-            "translations need a native language other than the one you practice".into(),
-        )
-    })?;
+    let native = native_name(profile, &target).ok_or(UserError::TranslationNeedsNativeLanguage)?;
     Ok(template
         .replace("{{target_language}}", target.prompt_name)
         .replace("{{native_language}}", native)

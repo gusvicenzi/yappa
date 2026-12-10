@@ -48,15 +48,17 @@ let settings: Settings = {
     endThreshold: 0.35,
     minSpeechMs: 250,
     endSilenceMs: 900,
+    maxSpeechMs: 30000,
     handsFree: true,
     bargeIn: true,
     bargeInThreshold: 0.8,
     bargeInMs: 300,
   },
-  setup: { completed: true, preset: "balanced" },
+  setup: { completed: true, preset: "balanced", tutorialSeen: true },
   audio: { inputDevice: null },
   analysis: { explanationLanguage: "auto" },
   tutor: { creativity: 3 },
+  ui: { language: "system" },
 };
 
 let profile: Profile = {
@@ -365,14 +367,14 @@ const PROGRESS: Record<string, ProgressSummary> = {
     totals: { sessions: 23, messages: 318, corrections: 74, words: 412, patternsMastered: 3 },
     patterns: [
       {
-        key: "past-simple",
+        key: "past_simple_form",
         description: "Past simple instead of present when telling a story",
         occurrences: 14,
         status: "improving",
         lastSeen: ago(14),
       },
       {
-        key: "make-vs-do",
+        key: "word_choice",
         description: "Confusing “make” and “do”",
         occurrences: 9,
         status: "active",
@@ -393,14 +395,14 @@ const PROGRESS: Record<string, ProgressSummary> = {
         lastSeen: ago(3 * DAY),
       },
       {
-        key: "third-person-s",
+        key: "third_person_s",
         description: "Third-person -s (“she play” → “she plays”)",
         occurrences: 11,
         status: "mastered",
         lastSeen: ago(12 * DAY),
       },
       {
-        key: "prepositions-time",
+        key: "prepositions",
         description: "Prepositions of time (“in Monday” → “on Monday”)",
         occurrences: 7,
         status: "mastered",
@@ -433,14 +435,14 @@ const PROGRESS: Record<string, ProgressSummary> = {
     totals: { sessions: 8, messages: 96, corrections: 31, words: 140, patternsMastered: 0 },
     patterns: [
       {
-        key: "gender-agreement",
+        key: "gender_agreement",
         description: "Gender agreement between nouns and adjectives",
         occurrences: 7,
         status: "active",
         lastSeen: ago(DAY + 120),
       },
       {
-        key: "ser-estar",
+        key: "ser_estar",
         description: "Choosing between “ser” and “estar”",
         occurrences: 5,
         status: "active",
@@ -610,14 +612,20 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
   if (screen === "wizard") {
     settings = {
       ...settings,
-      setup: { completed: false, preset: null },
+      setup: { completed: false, preset: null, tutorialSeen: false },
       llm: { ...settings.llm, model: null },
     };
     profile = { ...profile, nativeLang: "und" };
   }
+  if (screen === "tutorial" && cmd === "get_settings") {
+    settings = { ...settings, setup: { ...settings.setup, tutorialSeen: false } };
+  }
   const chatById = (id: unknown) => CHATS.find((c) => c.id === id);
 
   switch (cmd) {
+    case "get_system_language":
+      // `?lang=pt-BR` shows the interface in Portuguese.
+      return new URLSearchParams(location.search).get("lang") === "pt-BR" ? "pt-BR" : "en";
     case "get_app_info":
       return {
         version: "0.1.0",
@@ -690,7 +698,7 @@ export function handle(cmd: string, args: Record<string, unknown>, screen: strin
     case "list_learner_languages":
       return screen === "wizard" ? [] : learnerLanguages;
     case "list_sessions":
-      return screen === "wizard" ? [] : CHATS.map(sessionItem);
+      return screen === "wizard" || screen === "tutorial" ? [] : CHATS.map(sessionItem);
     case "start_session":
       return sessionOf(CHATS[0]);
     case "end_session":

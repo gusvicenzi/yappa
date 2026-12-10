@@ -196,12 +196,47 @@ Goal: a learner who doesn't understand the tutor can read the message, or one wo
 
 **Try it:** with Portuguese as your native language, chat in German. Click the icon beside a reply to read it in Portuguese, then click a word to see its meaning and click elsewhere to close it.
 
+## M13 — Ollama on another computer
+
+Goal: a learner who runs Ollama on a home server can point Yappa at it. `llm.ollamaUrl` already existed, with no UI.
+
+- [x] **M13.1** Settings → Models → Advanced → "Ollama address": an IP or name with a port, or a full URL. `llm::ollama::normalize_url` validates and completes it on save, then the UI checks the connection. Errors for a remote address say what to check there. `NSLocalNetworkUsageDescription` for macOS's Local Network prompt.
+- [ ] **M13.2** 🙋 Try it from a bundled build against Ollama on a second machine (`OLLAMA_HOST=0.0.0.0`): the macOS Local Network prompt, a spoken turn, then "Use this computer" to go back.
+
+**Try it:** enter `192.168.1.50:11434` (your server's IP) and press Save. The tutor models listed are the server's. A wrong address shows what to check, and a bad one isn't saved.
+
+## M14 — First-time tutorial
+
+Goal: a new learner sees how to talk, replay, translate and read feedback before the first conversation. Skipping it by mistake is fine: Settings can show it again.
+
+- [x] **M14.1** `setup.tutorialSeen` (default `false`, no migration): set when the tutorial is finished or skipped.
+- [x] **M14.2** `Tutorial.tsx`: four slides with small examples. It opens after the setup wizard (finished or skipped), or at launch if it was never seen and there are no conversations.
+- [x] **M14.3** Settings → General → "Show tutorial". While it's open, Space doesn't record and hands-free pauses.
+- [x] **M14.4** `/showcase.html?screen=tutorial` and docs.
+
+**Try it:** on a fresh install, skip setup and skip the tutorial. Restart: it stays closed. Open it again from Settings → General → Show tutorial.
+
+## M15 — Interface in other languages
+
+Goal: a learner can use Yappa in Brazilian Portuguese, not only English. The tutor, saved corrections and summaries don't change. Adding Spanish, Italian or German later means one message file plus catalog entries, with no component changes.
+
+- [x] **M15.1** `ui.language` setting ("system", "en", "pt-BR"; no migration), the computer's language from Rust (`sys-locale`, `get_system_language`), and `src/i18n/` with one typed message file per language.
+- [x] **M15.2** Setup, tutorial and Settings in both languages, with an "Interface language" picker in setup and Settings → General. Language names come from `Intl.DisplayNames`, and preset names and descriptions from the message files.
+- [x] **M15.3** Every other screen, dates and numbers in the interface language, and an ESLint rule against text written directly in JSX.
+- [x] **M15.4** Errors the learner can fix come from Rust as a code plus values (`AppError::User`), and the frontend writes the sentence.
+- [x] **M15.5** Model, preset and starter mistake descriptions from a per-language catalog (`src/i18n/catalog/`), checked by a Rust test.
+- [x] **M15.6** The macOS menu in the interface language, and translated permission prompts (`InfoPlist.strings`).
+- [x] **M15.7** `/showcase.html?lang=pt-BR` and docs.
+- [ ] **M15.8** 🙋 Review the Portuguese texts, and try a bundled build on a Mac set to Portuguese.
+
+**Try it:** Settings → General → Interface language → Português (Brasil). Everything switches at once, and stays after a restart.
+
 ## Later (not scheduled)
 
 - Cloud providers: Ollama Cloud, OpenAI (key + Sign in with ChatGPT), Anthropic, with keys stored in the keychain via `keyring`.
 - Windows support: TTS via sherpa-onnx (Kokoro/Piper). ⚠️ The espeak-ng GPL issue must be resolved first (see ARCHITECTURE.md). Windows `SystemTts` through WinRT `SpeechSynthesizer` (the `windows` crate, OS voices, no GPL) is the simpler path for es/pt/it.
 - In-process `SystemTts` via `objc2-avf-audio` (`AVSpeechSynthesizer::writeUtterance_toBufferCallback`) to drop the 0.4 s `say` startup. Forum reports say the callback sometimes never fires, so it needs a spike first.
-- `pt-PT` and `es-ES`/`es-MX` as separate packs; a localized UI (the interface itself in pt/es/it).
+- `pt-PT` and `es-ES`/`es-MX` as separate packs; the interface in Spanish, Italian and German (M15 did English and Brazilian Portuguese).
 - An open multilingual neural TTS once a license-clean option exists (Phonon 40M is CC BY-NC with no Italian; Supertonic 3 is OpenRAIL-M and its vendor is reportedly winding down).
 - Barge-in on laptop speakers on Windows: the `Communications` audio category gives system AEC (or reuse the software AEC3 path if M7.2 picks it). macOS is M7.
 - Ollama audio-input STT (your local `nemotron-3.5-bolt` advertises an `audio` capability).

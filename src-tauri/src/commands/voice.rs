@@ -12,7 +12,7 @@ use crate::audio::devices::{self, InputDevice};
 use crate::audio::voice_io::{self, VoiceIo};
 use crate::db::messages::Message;
 use crate::db::sessions;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, UserError};
 use crate::models;
 use crate::settings::Settings;
 use crate::state::AppState;
@@ -69,10 +69,11 @@ pub async fn start_recording(
     if settings.engines.stt == whisper::ID {
         let (pack, model) = speech_model(&state, &settings, &session.target_lang).await?;
         if !model.installed {
-            return Err(AppError::Invalid(format!(
-                "To talk in {}, download the speech model \"{}\" in Settings → Speech recognition.",
-                pack.name, model.name
-            )));
+            return Err(UserError::SpeechModelMissing {
+                language: pack.code.into(),
+                model: model.name.to_string(),
+            }
+            .into());
         }
     }
 
@@ -80,9 +81,7 @@ pub async fn start_recording(
     let vad_model =
         models::installed_path(&state.db, &state.data_dir, vad::SILERO_MODEL_ID).await?;
     if hands_free && vad_model.is_none() {
-        return Err(AppError::Invalid(
-            "Download the voice detection model in Settings to use hands-free mode.".into(),
-        ));
+        return Err(UserError::VadModelMissing.into());
     }
 
     let device = settings.audio.input_device.clone();

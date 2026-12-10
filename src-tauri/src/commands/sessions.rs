@@ -3,7 +3,7 @@ use tauri::State;
 use crate::db::messages::{self, Message, MessageWord};
 use crate::db::profiles;
 use crate::db::sessions::{self, NewSession, Session, SessionListItem};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppResult, UserError};
 use crate::settings;
 use crate::state::AppState;
 
@@ -13,10 +13,7 @@ use crate::state::AppState;
 pub async fn start_session(state: State<'_, AppState>, target_lang: String) -> AppResult<Session> {
     let profile = profiles::ensure_default(&state.db).await?;
     let settings = settings::load(&state.db).await?;
-    let model = settings
-        .llm
-        .model
-        .ok_or_else(|| AppError::Invalid("Pick a model in Settings first.".into()))?;
+    let model = settings.llm.model.ok_or(UserError::NoTutorModel)?;
     sessions::start(
         &state.db,
         NewSession {

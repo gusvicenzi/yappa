@@ -5,6 +5,7 @@ mod engines;
 mod error;
 mod hardware;
 mod llm;
+mod locale;
 mod menu;
 mod models;
 mod secrets;
@@ -103,14 +104,20 @@ pub fn run() {
             // `setup` is synchronous, so we block once at startup to open the
             // DB and run migrations before any command can use it.
             let state = tauri::async_runtime::block_on(init_state(app.handle()))?;
-            start_analysis_worker(app.handle(), &state);
+            let ui = tauri::async_runtime::block_on(settings::load(&state.db))
+                .map(|s| s.ui.language)
+                .unwrap_or_default();
+            // Managed before the worker starts: its first batch reads
+            // `AppState` right away, and `state()` panics if it isn't there.
             app.manage(state);
-            menu::install(app.handle())?;
+            start_analysis_worker(app.handle(), &app.state::<AppState>());
+            menu::install(app.handle(), locale::resolve(ui))?;
             Ok(())
         })
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::app::get_app_info,
+            commands::app::get_system_language,
             commands::secrets::cloud_key_status,
             commands::secrets::set_cloud_key,
             commands::settings::get_settings,

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { locale, useMessages } from "../i18n";
 import type { LearnerLanguage, SessionListItem } from "../lib/ipc";
 import type { LanguageView } from "../lib/languages";
 import { Flag } from "./flags/Flag";
@@ -72,6 +73,7 @@ export function Sidebar({
   page,
   busy,
 }: Props) {
+  const t = useMessages().sidebar;
   const [isSectionOpen, toggle, reveal] = useOpenSections(activeLang);
   /** Languages whose archived conversations are showing. */
   const [showArchived, setShowArchived] = useState<Record<string, boolean>>({});
@@ -79,13 +81,13 @@ export function Sidebar({
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
-        <span className="text-lg font-semibold tracking-tight">Yappa</span>
+        <span className="text-lg font-semibold tracking-tight">{"Yappa"}</span>
         <button
           type="button"
           onClick={onOpenSettings}
           className="rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-slate-100"
         >
-          Settings
+          {t.settings}
         </button>
       </div>
 
@@ -108,7 +110,7 @@ export function Sidebar({
                   type="button"
                   onClick={() => toggle(code)}
                   aria-expanded={isOpen}
-                  aria-label={`${isOpen ? "Collapse" : "Expand"} ${lang.view.name}`}
+                  aria-label={isOpen ? t.collapse(lang.view.name) : t.expand(lang.view.name)}
                   className="w-6 shrink-0 py-2 text-sm text-slate-400 hover:text-slate-700"
                 >
                   <span
@@ -145,8 +147,8 @@ export function Sidebar({
                     onNew(code);
                   }}
                   disabled={busy}
-                  aria-label={`New conversation in ${lang.view.name}`}
-                  title={`New conversation in ${lang.view.name}`}
+                  aria-label={t.newConversationIn(lang.view.inSentence)}
+                  title={t.newConversationIn(lang.view.inSentence)}
                   className="mx-1 rounded px-1.5 text-lg leading-7 text-slate-500 hover:bg-white hover:text-indigo-700 disabled:opacity-50"
                 >
                   +
@@ -156,7 +158,7 @@ export function Sidebar({
               {isOpen && (
                 <ul className="mt-0.5 mb-2 space-y-0.5 pl-3">
                   {items.length === 0 && (
-                    <li className="px-2 py-1.5 text-xs text-slate-500">No conversations yet.</li>
+                    <li className="px-2 py-1.5 text-xs text-slate-500">{t.noConversations}</li>
                   )}
                   {items.map((s) => (
                     <SessionRow
@@ -177,7 +179,7 @@ export function Sidebar({
                         aria-expanded={!!showArchived[code]}
                         className="w-full rounded-md px-2 py-1 text-left text-xs text-slate-500 hover:bg-slate-100"
                       >
-                        {showArchived[code] ? "Hide archived" : `Archived (${archived.length})`}
+                        {showArchived[code] ? t.hideArchived : t.archived(archived.length)}
                       </button>
                     </li>
                   )}
@@ -205,7 +207,7 @@ export function Sidebar({
           disabled={busy}
           className="w-full rounded-md px-2 py-2 text-left text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
         >
-          + Add a language
+          {t.addLanguage}
         </button>
       </nav>
 
@@ -220,7 +222,7 @@ export function Sidebar({
               page === p ? "bg-indigo-50 text-indigo-900" : "text-slate-700 hover:bg-slate-100"
             }`}
           >
-            {p === "progress" ? "Progress" : "Models"}
+            {p === "progress" ? t.progress : t.models}
           </button>
         ))}
       </div>
@@ -244,15 +246,14 @@ function SessionRow({
   onArchive: (id: string, archived: boolean) => void;
   onDelete: (id: string) => void;
 }) {
+  const t = useMessages().sidebar;
   const [confirming, setConfirming] = useState(false);
-  const title = s.firstUserText ?? "New conversation";
+  const title = s.firstUserText ?? t.newConversation;
 
   if (confirming) {
     return (
       <li className="space-y-1.5 rounded-md bg-red-50 px-2 py-1.5 text-sm">
-        <p className="text-red-900">
-          Delete this conversation and its corrections? This can't be undone.
-        </p>
+        <p className="text-red-900">{t.confirmDelete}</p>
         <div className="flex gap-1.5">
           <button
             type="button"
@@ -262,7 +263,7 @@ function SessionRow({
             }}
             className="rounded bg-red-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-red-700"
           >
-            Delete
+            {t.delete}
           </button>
           <button
             type="button"
@@ -270,7 +271,7 @@ function SessionRow({
             onClick={() => setConfirming(false)}
             className="rounded px-2 py-0.5 text-xs text-slate-700 hover:bg-white"
           >
-            Cancel
+            {t.cancel}
           </button>
         </div>
       </li>
@@ -291,19 +292,19 @@ function SessionRow({
       >
         <span className="line-clamp-1 pr-12 font-medium">{title}</span>
         <span className="text-xs text-slate-500">
-          {formatDate(s.startedAt)} · {s.messageCount} msgs
+          {formatDate(s.startedAt)} · {t.messages(s.messageCount)}
         </span>
       </button>
       <div className="absolute top-1 right-1 hidden gap-0.5 group-focus-within:flex group-hover:flex">
         <IconButton
-          label={archived ? `Unarchive "${title}"` : `Archive "${title}"`}
+          label={archived ? t.unarchive(title) : t.archive(title)}
           disabled={busy}
           onClick={() => onArchive(s.id, !archived)}
         >
           {archived ? <UnarchiveIcon /> : <ArchiveIcon />}
         </IconButton>
         <IconButton
-          label={`Delete "${title}"`}
+          label={t.deleteTitle(title)}
           disabled={busy}
           danger
           onClick={() => setConfirming(true)}
@@ -386,6 +387,6 @@ function formatDate(iso: string): string {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
   return sameDay
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString([], { month: "short", day: "numeric" });
+    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString(locale(), { month: "short", day: "numeric" });
 }
